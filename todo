@@ -1,0 +1,27 @@
+get api key
+set up targets to checkpoint each state/huc
+look through aquasat for wqp munge ideas
+
+tar_source (source funcs)
+tar_file_read (for yaml)
+tar_target
+
+MonitoringLocationIdentifier (can have slashes that cause problems)
+ProviderName
+resultsCount
+CharacteristicName
+ResultMeasureValue
+
+resultCount
+sampleMedia
+siteType
+startDateHi
+startDateLo
+ResultCommentText
+resultCount
+ResultLaboratoryCommentText
+ResultMeasureValue
+HorizontalCoordinateReferenceSystemDatumName
+characteristicName
+CharacteristicName
+CharacteristicNames
