@@ -1,13 +1,15 @@
 X	get api key
 0	set up targets to checkpoint each state/huc
-amend pipeline so that it can retrieve florida
-look through aquasat for wqp munge ideas
+X	amend pipeline so that it can retrieve florida
+X	look through aquasat for wqp munge ideas
 munge:
 	handle detlims
-	drop MediaSubdivision NA?
-	sample fraction?: Unfiltered, Filtered field and/or lab, NA, Total, Dissolved, Total Recoverable, Sieved, Suspended, Volatile,  , Non-Filterable (Particle), Filterable, <Blank>
-	handle comments/
-	handle datetimes and zones. drop NA zone?
+X		drop MediaSubdivision NA?
+X		sample fraction?:
+X		handle comments/
+X		handle datetimes and zones. drop NA zone?
 	hande units
-list of orgs
-ask WQP guy to explain lat/long narrow vsn
+	keep methods
+X	list of orgs
+make sure washington data are actually in washington, etc.
+0ask WQP guy to explain lat/long narrow vsn
