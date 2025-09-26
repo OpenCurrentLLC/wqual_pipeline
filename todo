@@ -8,8 +8,15 @@ X		drop MediaSubdivision NA?
 X		sample fraction?:
 X		handle comments/
 X		handle datetimes and zones. drop NA zone?
-	hande units
-	keep methods
+X		hande units
+X			ok to convert mpn to cfu? (yes, though mpn is often a bit higher and more noisy)
+X			ok to drop mass concentrations? worth converting? how many? drop
+X		keep methods
 X	list of orgs
 make sure washington data are actually in washington, etc.
-0ask WQP guy to explain lat/long narrow vsn
+0	ask WQP guy to explain lat/long narrow vsn
+could keep more records if manually harmonize lat/long
+ddd, zzz, dd -> d
+deal with duplicates
+remove remaining NA vals
+is detlim B ever in use?

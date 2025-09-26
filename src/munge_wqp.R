@@ -5,10 +5,10 @@ library(tidyr)
 library(lutz)
 library(sf)
 library(lubridate)
+library(purrr)
 
 # CONSIDER:
 # alternative Activity_MediaSubdivision values, e.g. "effluent", "Groundwater", NA
-# any more fracs to filter, now that all states acquired?
 #would keep a lot more observations if we standardized lat and long ourselves
 
 source('src/helpers.R')
@@ -34,30 +34,85 @@ counties_held <- str_extract(
   group = 1:2
 )
 
-## known, relevant columns:
-# Location_Identifier
-# unique(d$Result_Measure)
-# # unique(d$Activity_Media) #search should return just "water" and "Water"
-# Activity_StartDate, Activity_StartTime, Activity_StartTimeZone
-# DataQuality_ResultComment
-# Location_Latitude, Location_Longitude (now standardized to NAD83? use standardized to be safe (NAD83)
+if (length(intersect(unique(counties_held[, 1]), states_held))) {
+  stop("this shouldn't happen. either downloading by state OR county")
+}
+
+states_held <- c(unique(counties_held[, 1]), states_held)
 
 orgs <- tibble()
 sizes <- tibble()
 fracs <- c()
 units <- c()
+qc_codes <- c()
+subdivision <- c()
 
 for (i in seq_along(states_held)) {
   s_ <- states_held[i]
   message("processing: ", s_)
 
-  d <- read_feather(file.path(rawdir, paste0('data_', s_, '.feather')))
-  ms <- read_feather(file.path(rawdir, paste0('sitemeta_', s_, '.feather')))
-  mv <- read_feather(file.path(rawdir, paste0('varmeta_', s_, '.feather')))
+  dl_by_state <- file.exists(file.path(rawdir, paste0('data_', s_, '.feather')))
+
+  if (dl_by_state) {
+    d <- read_feather(file.path(rawdir, paste0('data_', s_, '.feather')))
+    ms <- read_feather(file.path(rawdir, paste0('sitemeta_', s_, '.feather')))
+    # mv <- read_feather(file.path(rawdir, paste0('varmeta_', s_, '.feather')))
+  } else {
+    d <- map_dfr(
+      list.files(
+        rawdir2,
+        pattern = paste0('data_', s_, '_', '[0-9]{3}'),
+        full.names = TRUE
+      ),
+      ~ read_feather(.x) %>%
+        select(
+          Activity_MediaSubdivision,
+          Result_SampleFraction,
+          DataQuality_ResultComment,
+          Result_Measure,
+          Result_MeasureUnit,
+          Org_Identifier,
+          Org_FormalName,
+          Org_Type,
+          Location_State,
+          Result_Characteristic,
+          Location_Identifier,
+          Activity_StartTimeZone,
+          Activity_StartTime,
+          Activity_StartDate,
+          Result_MeasureQualifierCode,
+          ResultAnalyticalMethod_Name
+        ) %>%
+        mutate(across(Result_Measure, as.numeric))
+    )
+
+    ms <- map_dfr(
+      list.files(
+        rawdir2,
+        pattern = paste0('sitemeta_', s_, '_', '[0-9]{3}'),
+        full.names = TRUE
+      ),
+      ~ read_feather(.x) %>%
+        select(
+          Location_LatitudeStandardized,
+          Location_LongitudeStandardized,
+          Location_Identifier
+        )
+    )
+
+    # mv <- map_dfr(
+    #   list.files(
+    #     rawdir2,
+    #     pattern = paste0('varmeta_', s_, '_', '[0-9]{3}'),
+    #     full.names = TRUE
+    #   ),
+    #   ~ read_feather(.x) %>% select(param_units)
+    # )
+  }
 
   dd <- d %>%
 
-    # filter by medium, sample fraction, QC comments
+    # filter by medium, sample fraction, QC codes and comments
     filter(
       grepl(
         "^(Surface Water|Water|Estuary)$",
@@ -65,8 +120,8 @@ for (i in seq_along(states_held)) {
         ignore.case = TRUE
       ) |
         is.na(Activity_MediaSubdivision),
-      !grepl(
-        "vapor|volatile",
+      grepl(
+        "total|suspended|none|^ ?$",
         Result_SampleFraction,
         ignore.case = TRUE
       ) |
@@ -75,12 +130,18 @@ for (i in seq_along(states_held)) {
         paste(bad_data_tokens, collapse = '|'),
         DataQuality_ResultComment,
         ignore.case = TRUE
-      )
+      ),
+      grepl(
+        "\\bRNAF\\b|\\bJ|\\bEST\\b",
+        Result_MeasureQualifierCode,
+        ignore.case = TRUE
+      ) |
+        is.na(Result_MeasureQualifierCode)
     ) %>%
 
     #drop non-numeric values
     mutate(val = as.numeric(Result_Measure)) %>%
-    filter(!is.na(val)) %>%
+    # filter(!is.na(val)) %>% #apply DLs later
 
     #join lat/lon info from site attributes. drop if missing
     left_join(
@@ -127,27 +188,62 @@ for (i in seq_along(states_held)) {
     ungroup()
 
   #drop weird units. convert rest to CFU/100mL
+  zzz <- standardize_ecoli_units(
+    ddd,
+    value_col = 'val',
+    unit_col = 'Result_MeasureUnit',
+    allow_mpn_as_cfu = TRUE,
+    keep_qpcr = FALSE
+  ) %>%
+    rename(val_std = value_cfu_100mL, orig_unit = unit_std)
+  # quantile(zzz$val, probs = seq(0, 1, by = 0.01))
 
-  select(
-    state = Location_State,
-    var = Result_Characteristic,
-    USGSpcode,
-    val = Result_Measure,
-    lat,
-    lon,
-    org = Org_Identifier,
-    loc_type = Location_Type,
-    date,
-    time,
-    tz_local = tz
-  )
+  #standardize detection limits
+  zzz$DetectionLimit_MeasureA <- as.numeric(zzz$DetectionLimit_MeasureA)
+  zzz <- standardize_ecoli_units(
+    zzz,
+    value_col = 'DetectionLimit_MeasureA',
+    unit_col = 'DetectionLimit_MeasureUnitA',
+    allow_mpn_as_cfu = TRUE,
+    keep_qpcr = FALSE
+  ) %>%
+    rename(val_dl = value_cfu_100mL)
 
-  Result_MeasureQualifierCode
-  SampleCollectionMethod_Name
-  Result_MeasureIdentifier
-  Result_MeasureUnit
-  Result_MeasureValueType
-  ResultAnalyticalMethod_Identifier
+  
+# zzz$DetectionLimit_MeasureB <- as.numeric(zzz$DetectionLimit_MeasureB)
+  # zzz <- standardize_ecoli_units(
+  #   zzz,
+  #   value_col = 'DetectionLimit_MeasureB',
+  #   unit_col = 'DetectionLimit_MeasureUnitB',
+  #   allow_mpn_as_cfu = TRUE,
+  #   keep_qpcr = FALSE
+  # ) %>%
+  #   rename(val_dlb_std = value_cfu_100mL)
+
+  #use 1/2 lower DL for BDL, max upper DL for ADL
+
+  zz <- apply_detection_limits(zzz)
+
+  #average duplicates
+
+  #final filter and much-needed column organization
+  zzz %>%
+    filter(!droppable) %>%
+    select(
+      date,
+      time,
+      tz_local = tz,
+      var = Result_Characteristic,
+      val = val_std,
+      state = Location_State,
+      loc_type = Location_Type,
+      lat,
+      lon,
+      orig_unit,
+      org = Org_Identifier,
+      USGSpcode,
+      method = SampleCollectionMethod_Name
+    )
 
   orgs <- dd %>%
     filter(
@@ -177,13 +273,44 @@ for (i in seq_along(states_held)) {
     bind_rows(sizes)
 
   fracs <- c(fracs, table(dd$Result_SampleFraction, useNA = 'ifany'))
-  units <- c(units, table(mv$param_units, useNA = 'ifany'))
+  units <- c(units, table(dd$Result_MeasureUnit, useNA = 'ifany'))
+  qc_codes <- c(
+    qc_codes,
+    table(dd$Result_MeasureQualifierCode, useNA = 'ifany')
+  )
+  subdivision <- c(
+    subdivision,
+    table(dd$Activity_MediaSubdivision, useNA = 'ifany')
+  )
 }
 
-tapply(fracs, names(fracs), sum)
-tapply(units, names(units), sum)
+tapply(fracs, names(fracs), sum) %>%
+  tibble::enframe('frac', 'count') %>%
+  mutate(count = as.integer(count)) %>%
+  arrange(desc(count)) %>%
+  readr::write_csv('data/sample_fractions.csv')
+tapply(units, names(units), sum) %>%
+  tibble::enframe('unit', 'count') %>%
+  mutate(count = as.integer(count)) %>%
+  arrange(desc(count)) %>%
+  readr::write_csv('data/units.csv')
+tapply(qc_codes, names(qc_codes), sum) %>%
+  tibble::enframe('code', 'count') %>%
+  mutate(count = as.integer(count)) %>%
+  arrange(desc(count)) %>%
+  readr::write_csv('data/qc_codes.csv')
+tapply(subdivision, names(subdivision), sum) %>%
+  tibble::enframe('subdivision', 'count') %>%
+  mutate(count = as.integer(count)) %>%
+  arrange(desc(count)) %>%
+  readr::write_csv('data/subdivisions.csv')
 
 orgs %>%
+  group_by(Org_Identifier, Org_FormalName, Org_Type, Location_State) %>%
+  summarize(across(
+    total_coliform_obs:`Enterohemorrhagic Escherichia coli`,
+    ~ sum(., na.rm = TRUE)
+  )) %>%
   mutate(
     total_obs = rowSums(
       across(
@@ -192,7 +319,49 @@ orgs %>%
       na.rm = TRUE
     )
   ) %>%
-  arrange(desc(total_obs)) %>%
-  write_csv('data/ecoli_orgs.csv')
+  arrange(desc(total_coliform_obs)) %>%
+  select(1:5) %>%
+  readr::write_csv('data/ecoli_orgs.csv')
+
+# dd %>%
+#   select(
+#     Org_Identifier,
+#     Org_FormalName,
+#     Org_Type,
+#     Location_State,
+#     Result_Characteristic
+#   ) %>%
+#   filter(
+#     !grepl('REQUEST', Org_Identifier),
+#     grepl('coli', Result_Characteristic, ignore.case = TRUE)
+#   ) %>%
+#   count(
+#     Org_Identifier,
+#     Org_FormalName,
+#     Org_Type,
+#     Location_State,
+#     Result_Characteristic
+#   ) %>%
+#   group_by(Org_Identifier, Org_FormalName, Org_Type, Location_State) %>%
+#   summarize(total_coliform_obs = sum(n, na.rm = TRUE), .groups = 'drop') %>%
+#   # pivot_wider(
+#   #   id_cols = Org_Identifier:Location_State,
+#   #   names_from = Result_Characteristic,
+#   #   values_from = Result_Characteristic,
+#   #   values_fn = length,
+#   #   values_fill = 0
+#   # ) %>%
+#   # distinct(Org_FormalName, .keep_all = TRUE) %>%
+
+#   mutate(
+#     total_obs = rowSums(
+#       across(
+#         `Total Coliform`:`Enterohemorrhagic Escherichia coli`
+#       ),
+#       na.rm = TRUE
+#     )
+#   ) %>%
+#   arrange(desc(total_obs)) %>%
+#   readr::write_csv('data/ecoli_orgs.csv')
 
 distinct(orgs, Org_FormalName)
