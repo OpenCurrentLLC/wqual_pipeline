@@ -295,7 +295,8 @@ for (i in seq_along(states_held)) {
       "orig_unit",
       "Org_Identifier",
       "USGSpcode",
-      "SampleCollectionMethod_Name"
+      "SampleCollectionMethod_Name",
+      "censor_side"
     )
   ] %>%
     as_tibble()
@@ -305,7 +306,7 @@ for (i in seq_along(states_held)) {
     filter(!is.na(val)) %>%
     select(
       date,
-      time_utc,
+      time_utc = time,
       tz_local = tz,
       var = Result_Characteristic,
       val,
@@ -316,7 +317,8 @@ for (i in seq_along(states_held)) {
       orig_unit,
       org = Org_Identifier,
       USGSpcode,
-      method = SampleCollectionMethod_Name
+      method = SampleCollectionMethod_Name,
+      censor_side
     ) %>%
     bind_rows(out)
 
