@@ -21,3 +21,53 @@ X	deal with duplicates
 X	remove remaining NA vals
 X	is detlim B ever in use?
 X		yes. need to adapt new func
+------------ GEMStat --------------
+X	 AFRICA
+X	S. AM
+X		bolivia - uruguay
+X		panama
+X		chile
+X		mexico
+X			concepcion - armeria, papaloadan
+X			grijalva, panuco
+X			santiago-lerma-chapala (view by station, filter by catchment)
+X			balsas
+X		argentina
+X		brazil
+X			de contas - tocantins
+X			parnaiba - ribeira do iguape
+X			la plata (view by station, filter by catchment)
+X	jordan
+X	ASIA/PACIFIC
+X		all but india
+X		india
+X			kaladan - damodar
+X			rann of kutch - cauvery
+X			krishna - godavari
+X			ganges-brahmaputra-meghna
+X				IND02385-IND00931
+X				IND00932-IND01840
+X	EUROPE
+X		austria
+X		greece
+X		denmark
+X		spain
+X		ireland
+X		luxembourg
+X		italy
+X		norway
+X		turkey
+X		finland
+X		germany
+X			weser, ems
+X			elbe
+X		hungary
+X		france
+X		portugal
+X		belgium
+X		poland
+X		UK	
+X		netherlands
+X	N. AM.
+X		canada
+0		USA

@@ -41,7 +41,8 @@ if (length(intersect(unique(counties_held[, 1]), states_held))) {
 
 states_held <- c(unique(counties_held[, 1]), states_held)
 
-# initiaize: most are storage for various informational stats
+## initialize: most of these are storage for various informational stats
+
 orgs <- tibble()
 sizes <- tibble()
 fracs <- c()
@@ -58,6 +59,7 @@ for (i in seq_along(states_held)) {
 
   dl_by_state <- file.exists(file.path(rawdir, paste0('data_', s_, '.feather')))
 
+  ## retrieve by state, or by county for big states
   if (dl_by_state) {
     d <- read_feather(file.path(rawdir, paste0('data_', s_, '.feather')))
     ms <- read_feather(file.path(rawdir, paste0('sitemeta_', s_, '.feather')))
@@ -122,6 +124,8 @@ for (i in seq_along(states_held)) {
     )
   }
 
+  ## record coverage/availability/specification stats
+
   # detlims <- d %>%
   #   mutate(
   #     DetectionLimit_MeasureA = as.numeric(DetectionLimit_MeasureA),
@@ -149,11 +153,50 @@ for (i in seq_along(states_held)) {
   #     Result_Measure
   #   ) %>%
   #   bind_rows(detlims)
-  # next
+
+  # orgs <- d %>%
+  #   filter(
+  #     !grepl('REQUEST', Org_Identifier),
+  #     grepl('coli', Result_Characteristic, ignore.case = TRUE)
+  #   ) %>%
+  #   count(
+  #     Org_Identifier,
+  #     Org_FormalName,
+  #     Org_Type,
+  #     Location_State,
+  #     Result_Characteristic
+  #   ) %>%
+  #   group_by(Org_Identifier, Org_FormalName, Org_Type, Location_State) %>%
+  #   summarize(total_coliform_obs = sum(n, na.rm = TRUE), .groups = 'drop') %>%
+  #   # pivot_wider(
+  #   #   id_cols = Org_Identifier:Location_State,
+  #   #   names_from = Result_Characteristic,
+  #   #   values_from = Result_Characteristic,
+  #   #   values_fn = length,
+  #   #   values_fill = 0
+  #   # ) %>%
+  #   # distinct(Org_FormalName, .keep_all = TRUE) %>%
+  #   bind_rows(orgs)
+
+  # sizes <- tibble(state = s_, nrow = nrow(d)) %>%
+  #   bind_rows(sizes)
+
+  # fracs <- c(fracs, table(d$Result_SampleFraction, useNA = 'ifany'))
+  # units <- c(units, table(d$Result_MeasureUnit, useNA = 'ifany'))
+  # qc_codes <- c(
+  #   qc_codes,
+  #   table(d$Result_MeasureQualifierCode, useNA = 'ifany')
+  # )
+  subdivision <- c(
+    subdivision,
+    table(d$Activity_MediaSubdivision, useNA = 'ifany')
+  )
+
+  next
 
   d <- d %>%
 
-    # filter by medium, sample fraction, QC codes and comments
+    ## filter by medium, sample fraction, QC codes and comments
     filter(
       grepl(
         "^(Surface Water|Water|Estuary)$",
@@ -180,9 +223,8 @@ for (i in seq_along(states_held)) {
         is.na(Result_MeasureQualifierCode)
     ) %>%
     mutate(val = as.numeric(Result_Measure)) %>%
-    # filter(!is.na(val)) %>% #keep these. apply DLs later
 
-    #join lat/lon info from site attributes. drop if missing
+    ## join lat/lon info from site attributes. drop if missing
     left_join(
       select(
         ms,
@@ -194,7 +236,7 @@ for (i in seq_along(states_held)) {
     ) %>%
     filter(!is.na(lat), !is.na(lon)) %>%
 
-    #conform to UTC. time incomplete, so keep date and time separate.
+    ## conform to UTC. time incomplete, so keep date and time separate.
     mutate(
       tz = if_else(
         Activity_StartTimeZone %in% onames,
@@ -226,7 +268,7 @@ for (i in seq_along(states_held)) {
     ) %>%
     ungroup()
 
-  #drop weird units. convert rest to CFU/100mL
+  ## drop weird units. convert rest to CFU/100mL
   d <- standardize_ecoli_units(
     d,
     value_col = 'val',
@@ -237,7 +279,8 @@ for (i in seq_along(states_held)) {
     rename(val_std = value_cfu_100mL, orig_unit = unit_std)
   # quantile(d$val, probs = seq(0, 1, by = 0.01))
 
-  #standardize detection limits
+  ## standardize detection limits
+
   d$DetectionLimit_MeasureA <- as.numeric(d$DetectionLimit_MeasureA)
   d <- standardize_ecoli_units(
     d,
@@ -261,20 +304,7 @@ for (i in seq_along(states_held)) {
   #use 1/2 lower DL for low-censor, upper DL for high-censor
   d <- apply_detection_limits(d)
 
-  #average duplicates
-  # d <- d %>%
-  #   group_by(date, time, Result_Characteristic, geometry) %>%
-  #   summarize(
-  #     val = mean(val_std, na.rm = TRUE),
-  #     tz = first(tz),
-  #     Location_State = first(Location_State),
-  #     Location_Type = first(Location_Type),
-  #     orig_unit = first(orig_unit),
-  #     Org_Identifier = first(Org_Identifier),
-  #     USGSpcode = first(USGSpcode),
-  #     SampleCollectionMethod_Name = first(SampleCollectionMethod_Name),
-  #     .groups = 'drop'
-  #   )
+  ## average duplicates
 
   d <- d %>%
     mutate(
@@ -301,7 +331,7 @@ for (i in seq_along(states_held)) {
   ] %>%
     as_tibble()
 
-  #final filter and much-needed column organization
+  ## final filter and much-needed column organization
   out <- d %>%
     filter(!is.na(val)) %>%
     select(
@@ -323,53 +353,12 @@ for (i in seq_along(states_held)) {
     bind_rows(out)
 
   write_feather(out, paste0('data/harmonized/', s_, '.feather'))
-
-  ## UNCOMMENT TO RECORD VARIOUS STATS
-
-  # orgs <- dd %>%
-  #   filter(
-  #     !grepl('REQUEST', Org_Identifier),
-  #     grepl('coli', Result_Characteristic, ignore.case = TRUE)
-  #   ) %>%
-  #   count(
-  #     Org_Identifier,
-  #     Org_FormalName,
-  #     Org_Type,
-  #     Location_State,
-  #     Result_Characteristic
-  #   ) %>%
-  #   group_by(Org_Identifier, Org_FormalName, Org_Type, Location_State) %>%
-  #   summarize(total_coliform_obs = sum(n, na.rm = TRUE), .groups = 'drop') %>%
-  #   # pivot_wider(
-  #   #   id_cols = Org_Identifier:Location_State,
-  #   #   names_from = Result_Characteristic,
-  #   #   values_from = Result_Characteristic,
-  #   #   values_fn = length,
-  #   #   values_fill = 0
-  #   # ) %>%
-  #   # distinct(Org_FormalName, .keep_all = TRUE) %>%
-  #   bind_rows(orgs)
-
-  # sizes <- tibble(state = s_, nrow = nrow(dd)) %>%
-  #   bind_rows(sizes)
-
-  # fracs <- c(fracs, table(dd$Result_SampleFraction, useNA = 'ifany'))
-  # units <- c(units, table(dd$Result_MeasureUnit, useNA = 'ifany'))
-  # qc_codes <- c(
-  #   qc_codes,
-  #   table(dd$Result_MeasureQualifierCode, useNA = 'ifany')
-  # )
-  # subdivision <- c(
-  #   subdivision,
-  #   table(dd$Activity_MediaSubdivision, useNA = 'ifany')
-  # )
 }
 
 ## process frame and write
-
 write_feather(out, 'data/wqp_harmonized.feather')
 
-## various stats: uncomment section above to record them
+## stats: uncomment mid-loop section to record them
 
 tapply(fracs, names(fracs), sum) %>%
   tibble::enframe('frac', 'count') %>%
