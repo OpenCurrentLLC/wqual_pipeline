@@ -314,139 +314,223 @@ standardize_ecoli_units <- function(
 }
 
 
-# fill_ecoli_with_dl <- function(val, cond, dl_type, val_dla_std) {
-#   # val: numeric vector of measured values
-#   # cond: Result_ResultDetectionCondition (character)
-#   # dl_type: DetectionLimit_TypeA (character)
-#   # val_dla_std: standardized numeric DL
-
-#   out <- val
-
-#   below_terms <- c(
-#     "Not Detected",
-#     "Detected Not Quantified",
-#     "Present Below Quantification Limit",
-#     "Not Detected at Reporting Limit",
-#     "Below Detection Limit"
-#   )
-
-#   above_terms <- c(
-#     "Present Above Quantification Limit"
-#   )
-
-#   # normalize text
-#   cond <- trimws(cond)
-#   dl_type <- trimws(dl_type)
-
-#   # fill missing values
-#   out[is.na(out) & (cond %in% below_terms | grepl("Lower|Reporting|Detection", dl_type, ignore.case = TRUE))] <-
-#     val_dla_std[is.na(out) & (cond %in% below_terms | grepl("Lower|Reporting|Detection", dl_type, ignore.case = TRUE))]
-
-#   out[is.na(out) & (cond %in% above_terms | grepl("Upper", dl_type, ignore.case = TRUE))] <-
-#     val_dla_std[is.na(out) & (cond %in% above_terms | grepl("Upper", dl_type, ignore.case = TRUE))]
-
-#   return(out)
-# }
-
-#' Apply detection limits to E. coli results
-#'
-#' @param df data.frame with at least: value_col, dl_col, condition_col, type_col
-#' @param value_col column name (string) of measured values (after unit standardization)
-#' @param dl_col column name (string) of standardized detection-limit values (e.g., val_dla_std)
-#' @param condition_col column name (string) like Result_ResultDetectionCondition
-#' @param type_col column name (string) like DetectionLimit_TypeA
-#' @param left_fill function to turn DL into a fill for left-censoring (default: 0.5*DL)
-#' @param right_fill function to turn DL into a fill for right-censoring (default: DL)
-#' @return df with new cols: value_filled, censor_flag ("none","left","right"), censor_limit_used
 apply_detection_limits <- function(
   df,
   value_col = "val_std",
-  dl_col = "val_dl",
+  dl_col_a = "val_dlA",
+  dl_col_b = "val_dlB",
   condition_col = "Result_ResultDetectionCondition",
-  type_col = "DetectionLimit_TypeA",
+  type_col_a = "DetectionLimit_TypeA",
+  type_col_b = "DetectionLimit_TypeB",
   left_fill = function(dl) 0.5 * dl,
-  right_fill = function(dl) dl
+  right_fill = function(dl) dl,
+  # magnitude heuristics (you can tune these)
+  LEFT_MAX = 1e-1, # <= 0.1 → plausibly a left-censor DL
+  RIGHT_MIN = 1e2 # >= 100 → plausibly a right-censor UL
 ) {
-  # pull vectors
-  val <- df[[value_col]]
-  dl <- df[[dl_col]]
-  cond <- tolower(trimws(ifelse(
-    is.na(df[[condition_col]]),
-    "",
-    df[[condition_col]]
-  )))
-  typ <- tolower(trimws(ifelse(is.na(df[[type_col]]), "", df[[type_col]])))
-
-  # combine text for scanning signal words
-  txt <- paste(cond, typ)
-
-  # SIGNAL WORDS
-  has_any <- function(pat) grepl(pat, txt, perl = TRUE)
-
-  # left-censoring signals (non-detect / below / lower / MDL/PQL/… treated as "lower")
-  is_left <- has_any(
-    paste(
-      "(^|\\b)(not\\s*detect|non[- ]?detect|below)(\\b|$)",
-      "lower",
-      "method detection level",
-      "instrument detection level",
-      "minimum reporting level",
-      "practical quantitation limit",
-      "estimated detection level",
-      "lower reporting limit",
-      "lower quantitation limit",
-      sep = "|"
-    )
-  )
-  # grepl("detected not quantified", txt, ignore.case = TRUE)
-
-  # right-censoring signals (above / upper / maximum / >QL, UQL/URL, etc.)
-  is_right <- has_any(
-    paste(
-      "(^|\\b)(above|upper|exceed|maximum|>\\s*ql|>ql|>\\s*rl|>\\s*u?ql)(\\b|$)",
-      "upper reporting limit",
-      "upper quantitation limit",
-      "drinking water maximum", # treat as a high cap if used as limit
-      sep = "|"
-    )
-  )
-
-  # rows eligible for fill: value NA and DL present
-  eligible <- is.na(val) & is.finite(dl)
-
-  # decide flag
-  censor_flag <- rep("none", length(val))
-  censor_flag[eligible & is_left & !is_right] <- "left"
-  censor_flag[eligible & is_right & !is_left] <- "right"
-  censor_flag[eligible & is_left & is_right] <- "both"
-  # leave as "none" if we couldn't infer
-
-  # compute filled values
-  filled <- val
-  # store limit we used (for transparency)
-  censor_limit_used <- rep(NA_real_, length(val))
-
-  # left fill
-  i_left <- which(censor_flag == "left")
-  if (length(i_left)) {
-    filled[i_left] <- left_fill(dl[i_left])
-    censor_limit_used[i_left] <- dl[i_left]
-  }
-  # right fill
-  i_right <- which(censor_flag == "right")
-  if (length(i_right)) {
-    filled[i_right] <- right_fill(dl[i_right])
-    censor_limit_used[i_right] <- dl[i_right]
+  has_kw <- function(x, pat) {
+    !is.na(x) & grepl(pat, x, ignore.case = TRUE, perl = TRUE)
   }
 
-  # attach results
+  classify_condition <- function(x) {
+    is_left <- has_kw(
+      x,
+      "\\b(not\\s*detected|below|<\\s*(p?ql|dl)|at\\s*(detection|reporting)\\s*limit)\\b|^\\s*below\\b"
+    )
+    is_right <- has_kw(
+      x,
+      "\\b(above|>\\s*(p?ql)|greater\\s*than|exceed(ed|s)?)\\b|present\\s*>\\s*(p?ql)"
+    )
+    is_between <- has_kw(x, "between|detected\\s*not\\s*quantified|DNQ")
+    is_notrep <- has_kw(x, "^\\s*not\\s*reported\\s*$")
+    out <- rep(NA_character_, length(x))
+    out[is_left & !is_right] <- "left"
+    out[is_right & !is_left] <- "right"
+    out[is_between] <- "between"
+    out[is_notrep] <- "not_reported"
+    out[is.na(out)] <- 'unknown'
+    out
+  }
+
+  # text-based type parsing
+  is_upper_type <- function(x) {
+    has_kw(
+      x,
+      "\\bupper(\\b|_)|\\bUL\\b|upper\\s*quantitation|upper\\s*reporting"
+    )
+  }
+  is_lower_type <- function(x) {
+    has_kw(
+      x,
+      paste(
+        c(
+          "lower(\\b|_)",
+          "minimum(\\b|_)",
+          "method\\s*detection",
+          "practical\\s*quantitation",
+          "limit\\s*of\\s*detection",
+          "^\\s*detection\\s*limit\\s*$",
+          "instrument\\s*detection",
+          "sample(-specific)?(\\s*min)?\\s*detect(ion)?",
+          "laboratory\\s*reporting",
+          "reporting\\s*level",
+          "minimum\\s*reporting\\s*level",
+          "estimated(\\s*quantitation)?",
+          "long\\s*term\\s*method\\s*detection",
+          "water\\s*quality\\s*standard"
+        ),
+        collapse = "|"
+      )
+    )
+  }
+
+  is_ambig_type <- function(x) {
+    has_kw(x, "\\bcensoring\\s*level\\b|^\\s*(detection\\s*limit)\\s*$")
+  }
+
+  v <- df[[value_col]]
+  cond_raw <- df[[condition_col]]
+  typeA <- df[[type_col_a]]
+  typeB <- df[[type_col_b]]
+  dlA <- suppressWarnings(as.numeric(df[[dl_col_a]]))
+  dlB <- suppressWarnings(as.numeric(df[[dl_col_b]]))
+
+  cond <- classify_condition(cond_raw)
+
+  A_is_upper_txt <- is_upper_type(typeA)
+  B_is_upper_txt <- is_upper_type(typeB)
+  A_is_lower_txt <- is_lower_type(typeA)
+  B_is_lower_txt <- is_lower_type(typeB)
+  A_is_ambig <- is_ambig_type(typeA)
+  B_is_ambig <- is_ambig_type(typeB)
+
+  # value-based hints (never override clear text; only assist when ambiguous)
+  A_is_upper_val <- !is.na(dlA) & dlA >= RIGHT_MIN
+  B_is_upper_val <- !is.na(dlB) & dlB >= RIGHT_MIN
+  A_is_lower_val <- !is.na(dlA) & dlA <= LEFT_MAX
+  B_is_lower_val <- !is.na(dlB) & dlB <= LEFT_MAX
+
+  # final per-column signals (text dominates; value only fills gaps)
+  A_is_upper <- A_is_upper_txt |
+    (!A_is_lower_txt & !A_is_upper_txt & A_is_upper_val)
+  B_is_upper <- B_is_upper_txt |
+    (!B_is_lower_txt & !B_is_upper_txt & B_is_upper_val)
+  A_is_lower <- A_is_lower_txt |
+    (!A_is_lower_txt & !A_is_upper_txt & A_is_lower_val)
+  B_is_lower <- B_is_lower_txt |
+    (!B_is_lower_txt & !B_is_upper_txt & B_is_lower_val)
+
+  # candidate pickers: never pick a DL that contradicts the condition
+  pick_lower <- function(i) {
+    # prefer explicit lower; allow ambiguous only if value also looks lower-ish
+    cand <- NA_real_
+    if (!is.na(dlA[i]) && A_is_lower[i]) {
+      cand <- dlA[i]
+    }
+    if (is.na(cand) && !is.na(dlB[i]) && B_is_lower[i]) {
+      cand <- dlB[i]
+    }
+    if (is.na(cand) && !is.na(dlA[i]) && A_is_ambig[i] && A_is_lower_val[i]) {
+      cand <- dlA[i]
+    }
+    if (is.na(cand) && !is.na(dlB[i]) && B_is_ambig[i] && B_is_lower_val[i]) {
+      cand <- dlB[i]
+    }
+    # reject if candidate magnitude actually looks like right-censor
+    if (!is.na(cand) && cand >= RIGHT_MIN) {
+      cand <- NA_real_
+    }
+    cand
+  }
+  pick_upper <- function(i) {
+    cand <- NA_real_
+    if (!is.na(dlA[i]) && A_is_upper[i]) {
+      cand <- dlA[i]
+    }
+    if (is.na(cand) && !is.na(dlB[i]) && B_is_upper[i]) {
+      cand <- dlB[i]
+    }
+    if (is.na(cand) && !is.na(dlA[i]) && A_is_ambig[i] && A_is_upper_val[i]) {
+      cand <- dlA[i]
+    }
+    if (is.na(cand) && !is.na(dlB[i]) && B_is_ambig[i] && B_is_upper_val[i]) {
+      cand <- dlB[i]
+    }
+    # reject if candidate magnitude actually looks like left-censor
+    if (!is.na(cand) && cand <= LEFT_MAX) {
+      cand <- NA_real_
+    }
+    cand
+  }
+
+  n <- nrow(df)
+  lower <- upper <- rep(NA_real_, n)
+
+  for (i in seq_len(n)) {
+    if (cond[i] == "left") {
+      lower[i] <- pick_lower(i)
+    }
+    if (cond[i] == "right") upper[i] <- pick_upper(i)
+  }
+
+  # explicit contradictions (block imputation)
+  contradictory <- rep(FALSE, n)
+  contradictory[
+    cond == "left" &
+      (
+        # only explicit UPPER types present, or chosen lower is NA
+        ((A_is_upper_txt | B_is_upper_txt) & is.na(lower)) |
+          # or available DL magnitudes are all high-ish
+          ((!is.na(dlA) & dlA >= RIGHT_MIN) | (!is.na(dlB) & dlB >= RIGHT_MIN))
+      )
+  ] <- TRUE
+
+  contradictory[
+    cond == "right" &
+      (((A_is_lower_txt | B_is_lower_txt) & is.na(upper)) |
+        ((!is.na(dlA) & dlA <= LEFT_MAX) | (!is.na(dlB) & dlB <= LEFT_MAX)))
+  ] <- TRUE
+
+  filled_val <- v
+  action <- rep(NA_character_, n)
+  side <- rep(NA_character_, n)
+  dl_used <- rep(NA_real_, n)
+
+  can_left <- is.na(v) & cond == "left" & !is.na(lower) & !contradictory
+  can_right <- is.na(v) & cond == "right" & !is.na(upper) & !contradictory
+
+  if (any(can_left)) {
+    filled_val[can_left] <- left_fill(lower[can_left])
+    action[can_left] <- "imputed_from_DL"
+    side[can_left] <- "left"
+    dl_used[can_left] <- lower[can_left]
+  }
+  if (any(can_right)) {
+    filled_val[can_right] <- right_fill(upper[can_right])
+    action[can_right] <- "imputed_from_DL"
+    side[can_right] <- "right"
+    dl_used[can_right] <- upper[can_right]
+  }
+
+  # label the rest
+  action[
+    is.na(action) & is.na(v) & cond %in% c("between", "not_reported")
+  ] <- "insufficient_for_impute"
+  action[is.na(action) & is.na(v) & contradictory] <- "contradictory_info"
+  action[is.na(action) & is.na(v) & is.na(cond)] <- "no_condition_info"
+  action[is.na(action) & !is.na(v)] <- "kept_measured"
+
   out <- df
-  out[["value_dl_applied"]] <- ifelse(is.na(filled), val, filled)
-  out$value_dl_applied[censor_flag == "both"] <- NA
-  out[["censor_flag"]] <- factor(
-    censor_flag,
-    levels = c("none", "left", "right")
-  )
-  out[["censor_limit_used"]] <- censor_limit_used
+  out[['filled']] <- filled_val
+  # out[[paste(value_col, 'filled', sep = '_')]] <- filled_val
+  out[["censor_side"]] <- side
+  out[["censor_action"]] <- action
+  out[["dl_used"]] <- dl_used
+
+  # If you want to avoid NA-based subsetting errors downstream,
+  # replace NA only in the *annotation* columns, not the whole data frame:
+  for (nm in c("censor_side", "censor_action")) {
+    out[[nm]][is.na(out[[nm]])] <- "unknown"
+  }
   out
 }

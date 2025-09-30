@@ -2,8 +2,8 @@ X	get api key
 0	set up targets to checkpoint each state/huc
 X	amend pipeline so that it can retrieve florida
 X	look through aquasat for wqp munge ideas
-munge:
-	handle detlims
+X	munge:
+X		handle detlims
 X		drop MediaSubdivision NA?
 X		sample fraction?:
 X		handle comments/
@@ -13,10 +13,11 @@ X			ok to convert mpn to cfu? (yes, though mpn is often a bit higher and more no
 X			ok to drop mass concentrations? worth converting? how many? drop
 X		keep methods
 X	list of orgs
-make sure washington data are actually in washington, etc.
+X	make sure washington data are actually in washington, etc.
 0	ask WQP guy to explain lat/long narrow vsn
 could keep more records if manually harmonize lat/long
-ddd, zzz, dd -> d
-deal with duplicates
-remove remaining NA vals
-is detlim B ever in use?
+X	ddd, zzz, dd -> d
+X	deal with duplicates
+X	remove remaining NA vals
+X	is detlim B ever in use?
+X		yes. need to adapt new func
