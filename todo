@@ -21,6 +21,10 @@ X	deal with duplicates
 X	remove remaining NA vals
 X	is detlim B ever in use?
 X		yes. need to adapt new func
+X	censor_side column broken (and should never say "unknown")
+X	missing site identifier
+X	method information useless?
+
 ------------ GEMStat --------------
 X	 AFRICA
 X	S. AM
@@ -71,3 +75,6 @@ X		netherlands
 X	N. AM.
 X		canada
 0		USA
+
+verify that time is in UTC
+add tz_local column to gemstat?

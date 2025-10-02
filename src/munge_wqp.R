@@ -21,7 +21,10 @@ rawdir2 <- file.path(
   filter(paths, name == 'rawdir')$path,
   'wqp_bigstate_counties'
 )
+mungedir <- file.path(filter(paths, name == 'mungedir')$path, 'wqp')
 chars <- readLines('cfg/wqp_vars.txt')
+
+dir.create(mungedir, recursive = TRUE, showWarnings = FALSE)
 
 states_held <- str_extract(
   list.files(rawdir, pattern = 'data_'),
@@ -41,7 +44,7 @@ if (length(intersect(unique(counties_held[, 1]), states_held))) {
 
 states_held <- c(unique(counties_held[, 1]), states_held)
 
-## initialize: most of these are storage for various informational stats
+## initialize: most of these vars store exploratory stats
 
 orgs <- tibble()
 sizes <- tibble()
@@ -82,6 +85,7 @@ for (i in seq_along(states_held)) {
           Org_Type,
           Location_State,
           Location_Type,
+          Location_Identifier,
           Result_Characteristic,
           Location_Identifier,
           Activity_StartTimeZone,
@@ -96,8 +100,7 @@ for (i in seq_along(states_held)) {
           DetectionLimit_MeasureB,
           DetectionLimit_MeasureUnitA,
           DetectionLimit_MeasureUnitB,
-          USGSpcode,
-          SampleCollectionMethod_Name
+          USGSpcode
         ) %>%
         mutate(across(
           all_of(c(
@@ -187,12 +190,12 @@ for (i in seq_along(states_held)) {
   #   qc_codes,
   #   table(d$Result_MeasureQualifierCode, useNA = 'ifany')
   # )
-  subdivision <- c(
-    subdivision,
-    table(d$Activity_MediaSubdivision, useNA = 'ifany')
-  )
+  # subdivision <- c(
+  #   subdivision,
+  #   table(d$Activity_MediaSubdivision, useNA = 'ifany')
+  # )
 
-  next
+  # next
 
   d <- d %>%
 
@@ -289,7 +292,7 @@ for (i in seq_along(states_held)) {
     allow_mpn_as_cfu = TRUE,
     keep_qpcr = FALSE
   ) %>%
-    rename(val_dl = value_cfu_100mL)
+    rename(val_dlA_std = value_cfu_100mL)
 
   d$DetectionLimit_MeasureB <- as.numeric(d$DetectionLimit_MeasureB)
   d <- standardize_ecoli_units(
@@ -299,7 +302,7 @@ for (i in seq_along(states_held)) {
     allow_mpn_as_cfu = TRUE,
     keep_qpcr = FALSE
   ) %>%
-    rename(val_dlb_std = value_cfu_100mL)
+    rename(val_dlB_std = value_cfu_100mL)
 
   #use 1/2 lower DL for low-censor, upper DL for high-censor
   d <- apply_detection_limits(d)
@@ -322,10 +325,11 @@ for (i in seq_along(states_held)) {
       "tz",
       "Location_State",
       "Location_Type",
+      "Location_Identifier",
       "orig_unit",
       "Org_Identifier",
       "USGSpcode",
-      "SampleCollectionMethod_Name",
+      "ResultAnalyticalMethod_Name",
       "censor_side"
     )
   ] %>%
@@ -340,6 +344,7 @@ for (i in seq_along(states_held)) {
       tz_local = tz,
       var = Result_Characteristic,
       val,
+      site_id = Location_Identifier,
       lat,
       lon,
       state = Location_State,
@@ -347,57 +352,59 @@ for (i in seq_along(states_held)) {
       orig_unit,
       org = Org_Identifier,
       USGSpcode,
-      method = SampleCollectionMethod_Name,
+      method = ResultAnalyticalMethod_Name,
       censor_side
     ) %>%
     bind_rows(out)
 
-  write_feather(out, paste0('data/harmonized/', s_, '.feather'))
+  write_feather(out, file.path(mungedir, paste0(s_, '.feather')))
 }
 
 ## process frame and write
-write_feather(out, 'data/wqp_harmonized.feather')
+write_feather(out, file.path(mungedir, 'wqp_harmonized.feather'))
 
 ## stats: uncomment mid-loop section to record them
 
-tapply(fracs, names(fracs), sum) %>%
-  tibble::enframe('frac', 'count') %>%
-  mutate(count = as.integer(count)) %>%
-  arrange(desc(count)) %>%
-  readr::write_csv('data/sample_fractions.csv')
-tapply(units, names(units), sum) %>%
-  tibble::enframe('unit', 'count') %>%
-  mutate(count = as.integer(count)) %>%
-  arrange(desc(count)) %>%
-  readr::write_csv('data/units.csv')
-tapply(qc_codes, names(qc_codes), sum) %>%
-  tibble::enframe('code', 'count') %>%
-  mutate(count = as.integer(count)) %>%
-  arrange(desc(count)) %>%
-  readr::write_csv('data/qc_codes.csv')
-tapply(subdivision, names(subdivision), sum) %>%
-  tibble::enframe('subdivision', 'count') %>%
-  mutate(count = as.integer(count)) %>%
-  arrange(desc(count)) %>%
-  readr::write_csv('data/subdivisions.csv')
+# tapply(fracs, names(fracs), sum) %>%
+#   tibble::enframe('frac', 'count') %>%
+#   mutate(count = as.integer(count)) %>%
+#   arrange(desc(count)) %>%
+#   readr::write_csv('data/sample_fractions.csv')
+# tapply(units, names(units), sum) %>%
+#   tibble::enframe('unit', 'count') %>%
+#   mutate(count = as.integer(count)) %>%
+#   arrange(desc(count)) %>%
+#   readr::write_csv('data/units.csv')
+# tapply(qc_codes, names(qc_codes), sum) %>%
+#   tibble::enframe('code', 'count') %>%
+#   mutate(count = as.integer(count)) %>%
+#   arrange(desc(count)) %>%
+#   readr::write_csv('data/qc_codes.csv')
+# tapply(subdivision, names(subdivision), sum) %>%
+#   tibble::enframe('subdivision', 'count') %>%
+#   mutate(count = as.integer(count)) %>%
+#   arrange(desc(count)) %>%
+#   readr::write_csv('data/subdivisions.csv')
 
-orgs %>%
-  group_by(Org_Identifier, Org_FormalName, Org_Type, Location_State) %>%
-  summarize(across(
-    total_coliform_obs:`Enterohemorrhagic Escherichia coli`,
-    ~ sum(., na.rm = TRUE)
-  )) %>%
-  mutate(
-    total_obs = rowSums(
-      across(
-        `Total Coliform`:`Enterohemorrhagic Escherichia coli`
-      ),
-      na.rm = TRUE
-    )
-  ) %>%
-  arrange(desc(total_coliform_obs)) %>%
-  select(1:5) %>%
-  readr::write_csv('data/ecoli_orgs.csv')
+# orgs %>%
+#   group_by(Org_Identifier, Org_FormalName, Org_Type, Location_State) %>%
+#   summarize(across(
+#     total_coliform_obs:`Enterohemorrhagic Escherichia coli`,
+#     ~ sum(., na.rm = TRUE)
+#   )) %>%
+#   mutate(
+#     total_obs = rowSums(
+#       across(
+#         `Total Coliform`:`Enterohemorrhagic Escherichia coli`
+#       ),
+#       na.rm = TRUE
+#     )
+#   ) %>%
+#   arrange(desc(total_coliform_obs)) %>%
+#   select(1:5) %>%
+#   readr::write_csv('data/ecoli_orgs.csv')
+
+## exploratory misc
 
 # aa <- detlims %>%
 #   mutate(

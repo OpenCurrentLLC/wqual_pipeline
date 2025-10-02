@@ -313,20 +313,19 @@ standardize_ecoli_units <- function(
   return(df)
 }
 
-
 apply_detection_limits <- function(
   df,
   value_col = "val_std",
-  dl_col_a = "val_dlA",
-  dl_col_b = "val_dlB",
+  dl_col_a = "val_dlA_std",
+  dl_col_b = "val_dlB_std",
   condition_col = "Result_ResultDetectionCondition",
   type_col_a = "DetectionLimit_TypeA",
   type_col_b = "DetectionLimit_TypeB",
   left_fill = function(dl) 0.5 * dl,
   right_fill = function(dl) dl,
   # magnitude heuristics (you can tune these)
-  LEFT_MAX = 1e-1, # <= 0.1 → plausibly a left-censor DL
-  RIGHT_MIN = 1e2 # >= 100 → plausibly a right-censor UL
+  LEFT_MAX = 10, # <= plausibly a left-censor DL
+  RIGHT_MIN = 100 # >= plausibly a right-censor UL
 ) {
   has_kw <- function(x, pat) {
     !is.na(x) & grepl(pat, x, ignore.case = TRUE, perl = TRUE)
@@ -527,10 +526,5 @@ apply_detection_limits <- function(
   out[["censor_action"]] <- action
   out[["dl_used"]] <- dl_used
 
-  # If you want to avoid NA-based subsetting errors downstream,
-  # replace NA only in the *annotation* columns, not the whole data frame:
-  for (nm in c("censor_side", "censor_action")) {
-    out[[nm]][is.na(out[[nm]])] <- "unknown"
-  }
-  out
+  return(out)
 }
