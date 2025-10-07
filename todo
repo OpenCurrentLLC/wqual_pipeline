@@ -1,13 +1,80 @@
 X	get api key
 0	set up targets to checkpoint each state/huc
-amend pipeline so that it can retrieve florida
-look through aquasat for wqp munge ideas
-munge:
-	handle detlims
-	drop MediaSubdivision NA?
-	sample fraction?: Unfiltered, Filtered field and/or lab, NA, Total, Dissolved, Total Recoverable, Sieved, Suspended, Volatile,  , Non-Filterable (Particle), Filterable, <Blank>
-	handle comments/
-	handle datetimes and zones. drop NA zone?
-	hande units
-list of orgs
-ask WQP guy to explain lat/long narrow vsn
+X	amend pipeline so that it can retrieve florida
+X	look through aquasat for wqp munge ideas
+X	munge:
+X		handle detlims
+X		drop MediaSubdivision NA?
+X		sample fraction?:
+X		handle comments/
+X		handle datetimes and zones. drop NA zone?
+X		hande units
+X			ok to convert mpn to cfu? (yes, though mpn is often a bit higher and more noisy)
+X			ok to drop mass concentrations? worth converting? how many? drop
+X		keep methods
+X	list of orgs
+X	make sure washington data are actually in washington, etc.
+0	ask WQP guy to explain lat/long narrow vsn
+could keep more records if manually harmonize lat/long
+X	ddd, zzz, dd -> d
+X	deal with duplicates
+X	remove remaining NA vals
+X	is detlim B ever in use?
+X		yes. need to adapt new func
+X	censor_side column broken (and should never say "unknown")
+X	missing site identifier
+X	method information useless?
+
+------------ GEMStat --------------
+X	 AFRICA
+X	S. AM
+X		bolivia - uruguay
+X		panama
+X		chile
+X		mexico
+X			concepcion - armeria, papaloadan
+X			grijalva, panuco
+X			santiago-lerma-chapala (view by station, filter by catchment)
+X			balsas
+X		argentina
+X		brazil
+X			de contas - tocantins
+X			parnaiba - ribeira do iguape
+X			la plata (view by station, filter by catchment)
+X	jordan
+X	ASIA/PACIFIC
+X		all but india
+X		india
+X			kaladan - damodar
+X			rann of kutch - cauvery
+X			krishna - godavari
+X			ganges-brahmaputra-meghna
+X				IND02385-IND00931
+X				IND00932-IND01840
+X	EUROPE
+X		austria
+X		greece
+X		denmark
+X		spain
+X		ireland
+X		luxembourg
+X		italy
+X		norway
+X		turkey
+X		finland
+X		germany
+X			weser, ems
+X			elbe
+X		hungary
+X		france
+X		portugal
+X		belgium
+X		poland
+X		UK	
+X		netherlands
+X	N. AM.
+X		canada
+0		USA
+
+verify that time is in UTC
+add tz_local column to gemstat?

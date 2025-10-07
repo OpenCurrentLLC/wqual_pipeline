@@ -4,9 +4,6 @@ library(feather)
 library(retry)
 library(stringr)
 
-library(purrr)
-library(tidyr)
-
 
 ## config
 
@@ -18,7 +15,8 @@ rawdir2 <- file.path(
 )
 chars <- readLines('cfg/wqp_vars.txt')
 
-large_states <- c("CA", "MN", "MI", "FL", "TX", "WI", "NY", "PA")
+large_states <- c("CA", "MN", "MI", "FL", "TX", "WI", "NY", "PA",
+                  "WY", "VA", "NJ", "OR", "OK")
 
 
 ## setup
@@ -45,7 +43,7 @@ states_held <- str_extract(
     group = 1
 )
 states_to_get <- filter(states, STUSAB %in% setdiff(states$STUSAB, states_held))
-
+# states_to_get = states_to_get[c(6, 8, 9, 12, 14),]
 
 ## retrieve
 
@@ -53,8 +51,6 @@ for (i in seq_len(nrow(states_to_get))) {
     state_cd <- states_to_get$STATE[i]
     state_nm <- states_to_get$STUSAB[i]
     message("retrieving: ", state_nm)
-
-    suppressWarnings(rm(df_state))
 
     ## large states chunked by county
 
@@ -64,9 +60,10 @@ for (i in seq_len(nrow(states_to_get))) {
 
         counties_held <- str_extract(
             list.files(rawdir2, pattern = 'data_'),
-            'data_.._([0-9]{3})',
+            paste0('data_', state_nm, '_([0-9]{3})'),
             group = 1
-        )
+        ) %>%
+            na.omit()
         counties_to_get <- cntys %>%
             filter(COUNTY %in% setdiff(cntys$COUNTY, counties_held)) %>%
             pull(COUNTY)
@@ -181,3 +178,22 @@ for (i in seq_len(nrow(states_to_get))) {
         )
     }
 }
+
+incomplete_states <- c()
+incomplete_cntys <- c()
+ff <- list.files(rawdir, pattern = 'data_', full.names = TRUE)
+for (f in ff) {
+    if (any(grepl('ERROR', read_feather(f)$Org_Identifier))) {
+        incomplete_states <- c(incomplete_states, f)
+    }
+}
+
+ff <- list.files(rawdir2, pattern = 'data_', full.names = TRUE)
+for (f in ff) {
+    if (any(grepl('ERROR', read_feather(f)$Org_Identifier))) {
+        incomplete_cntys <- c(incomplete_cntys, f)
+    }
+}
+
+if(length(incomplete_states)) stop('incomplete state files: ', paste(incomplete_states, collapse = ', '))
+if(length(incomplete_cntys)) stop('incomplete county files: ', paste(incomplete_cntys, collapse = ', '))
