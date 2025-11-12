@@ -76,5 +76,15 @@ X	N. AM.
 X		canada
 0		USA
 
-verify that time is in UTC
+X	filter bad data
+X	verify that time is in UTC (unknown, but assume local)
+X	lat/long in wgs 84? (yes)
 add tz_local column to gemstat?
+	naw, in local. convert wqp to local (i.e. comment the conversion step)
+probably need to filter some loc_types from wqp. atmosphere??
+add "unit" column
+standardize methods to "estimation" and "calorimetry" for wqp?
+
+rerun wqp once more (or convert datetimes back to local)
+
+get discharge data. hold out the highest. predict on that (to simulate predicting on an unusual year)

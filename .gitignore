@@ -1,3 +1,5 @@
 .Renviron
 *.swp
 data/
+.Rproj.user
+scratch/*.csv
