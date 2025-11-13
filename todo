@@ -87,4 +87,8 @@ standardize methods to "estimation" and "calorimetry" for wqp?
 
 rerun wqp once more (or convert datetimes back to local)
 
-get discharge data. hold out the highest. predict on that (to simulate predicting on an unusual year)
+brazil ANA Hidroweb: http://hidroweb.ana.gov.br
+colombia: Red Nacional de Monitoreo de Calidad de Agua
+APMP Water Quality Database (Asia-Pacific Metrology Programme)
+India’s CPCB (Central Pollution Control Board)
+China’s Ministry of Ecology & Environment (not usually public)

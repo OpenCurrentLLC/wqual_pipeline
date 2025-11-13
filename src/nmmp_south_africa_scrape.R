@@ -46,5 +46,10 @@ d <- d %>%
            loc_type, unit,
            orig_unit, org, method, censor_side, source)
 
-write_feather(dd, file.path(mungedir, 'nmmp_harmonized.feather'))
+write_feather(d, file.path(mungedir, 'nmmp_harmonized.feather'))
 
+# library(ggplot2)
+# d %>%
+#     filter(var == 'Escherichia coli', loc_type == 'Rivers') %>%
+#     ggplot(aes(x = date, y = log(val))) +
+#     geom_point(shape = '.', alpha = 0.4)
