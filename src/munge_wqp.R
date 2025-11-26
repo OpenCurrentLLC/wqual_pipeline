@@ -238,38 +238,40 @@ for (i in seq_along(states_held)) {
       by = 'Location_Identifier'
     ) %>%
     filter(!is.na(lat), !is.na(lon)) %>%
+    rename(date = Activity_StartDate, time = Activity_StartTime)
 
-    ## conform to UTC. time incomplete, so keep date and time separate.
-    mutate(
-      tz = if_else(
-        Activity_StartTimeZone %in% onames,
-        Activity_StartTimeZone,
-        NA
-      )
-    ) %>%
-    left_join(gmt_offsets, by = c('Activity_StartTimeZone' = 'tz')) %>%
-    mutate(tz = coalesce(gmt, tz)) %>%
-    st_as_sf(coords = c('lon', 'lat'), crs = 4326)
-
-  d$tz[is.na(d$tz)] <- tz_lookup(d[is.na(d$tz), ], method = "accurate")
-
-  d <- d %>%
-    rename(date = Activity_StartDate, time = Activity_StartTime) %>%
-    mutate(has_time = !is.na(time)) %>%
-    rowwise() %>%
-    mutate(
-      dt_local = if (has_time) {
-        ymd_hms(paste(date, time), tz = tz)
-      } else {
-        as.POSIXct(NA)
-      },
-
-      dt_utc = if (has_time) with_tz(dt_local, "UTC") else as.POSIXct(NA),
-
-      date = if (has_time) as.Date(dt_utc) else date,
-      time = if (has_time) format(dt_utc, "%H:%M:%S") else time
-    ) %>%
-    ungroup()
+  ## Conform to UTC: time incomplete, so keep date and time separate.
+  #
+  #   mutate(
+  #     tz = if_else(
+  #       Activity_StartTimeZone %in% onames,
+  #       Activity_StartTimeZone,
+  #       NA
+  #     )
+  #   ) %>%
+  #   left_join(gmt_offsets, by = c('Activity_StartTimeZone' = 'tz')) %>%
+  #   mutate(tz = coalesce(gmt, tz)) %>%
+  #   st_as_sf(coords = c('lon', 'lat'), crs = 4326)
+  #
+  # d$tz[is.na(d$tz)] <- tz_lookup(d[is.na(d$tz), ], method = "accurate")
+  #
+  # d <- d %>%
+  #   rename(date = Activity_StartDate, time = Activity_StartTime) %>%
+  #   mutate(has_time = !is.na(time)) %>%
+  #   rowwise() %>%
+  #   mutate(
+  #     dt_local = if (has_time) {
+  #       ymd_hms(paste(date, time), tz = tz)
+  #     } else {
+  #       as.POSIXct(NA)
+  #     },
+  #
+  #     dt_utc = if (has_time) with_tz(dt_local, "UTC") else as.POSIXct(NA),
+  #
+  #     date = if (has_time) as.Date(dt_utc) else date,
+  #     time = if (has_time) format(dt_utc, "%H:%M:%S") else time
+  #   ) %>%
+  #   ungroup()
 
   ## drop weird units. convert rest to CFU/100mL
   d <- standardize_ecoli_units(
@@ -309,12 +311,12 @@ for (i in seq_along(states_held)) {
 
   ## average duplicates
 
-  d <- d %>%
-    mutate(
-      lon = st_coordinates(.)[, 1],
-      lat = st_coordinates(.)[, 2]
-    ) %>%
-    st_set_geometry(NULL)
+  # d <- d %>%
+  #   mutate(
+  #     lon = st_coordinates(.)[, 1],
+  #     lat = st_coordinates(.)[, 2]
+  #   ) %>%
+  #   st_set_geometry(NULL)
 
   setDT(d)
 
@@ -322,7 +324,7 @@ for (i in seq_along(states_held)) {
     c(.SD[1L], .(val = mean(filled, na.rm = TRUE))),
     by = .(date, time, Result_Characteristic, lat, lon),
     .SDcols = c(
-      "tz",
+      # "tz",
       "Location_State",
       "Location_Type",
       "Location_Identifier",
@@ -338,10 +340,13 @@ for (i in seq_along(states_held)) {
   ## final filter and much-needed column organization
   out <- d %>%
     filter(!is.na(val)) %>%
+    mutate(unit = 'CFU/100mL',
+           source = 'WQP') %>%
     select(
       date,
-      time_utc = time,
-      tz_local = tz,
+      time_local = time,
+      # time_utc = time,
+      # tz_local = tz,
       var = Result_Characteristic,
       val,
       site_id = Location_Identifier,
@@ -349,19 +354,21 @@ for (i in seq_along(states_held)) {
       lon,
       state = Location_State,
       loc_type = Location_Type,
+      unit,
       orig_unit,
       org = Org_Identifier,
       USGSpcode,
       method = ResultAnalyticalMethod_Name,
-      censor_side
+      censor_side,
+      source
     ) %>%
     bind_rows(out)
 
   write_feather(out, file.path(mungedir, paste0(s_, '.feather')))
 }
 
-## process frame and write
-write_feather(out, file.path(mungedir, 'wqp_harmonized.feather'))
+out %>%
+  write_feather(file.path(mungedir, '..', 'wqp_munged.feather'))
 
 ## stats: uncomment mid-loop section to record them
 
