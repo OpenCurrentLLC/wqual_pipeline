@@ -19,11 +19,23 @@ rawdir <- file.path(filter(paths, name == 'rawdir')$path, 'waterbase')
 mungedir <- filter(paths, name == 'mungedir')$path
 
 dd = read_xlsx('~/Downloads/Rivers 1999-2012 (A-X).xlsx')
-# dd = read_csv(file.path(rawdir, 'eea_s_eu-sdg-14-40_p_2000-2024_v01_r00.csv'))
+dd = read_csv(file.path(rawdir, 'eea_s_eu-sdg-14-40_p_2000-2024_v01_r00.csv'))
 dd = read_tsv('data/raw/emodned/EMD_Contaminants_Atlantic_2025_unrestricted/EMD_Contaminants_Atlantic_biota_timeseries_2025_unrestricted_transposed.txt')
 as.data.frame(dd)
+dd = read_csv('~/Downloads/Waterbase_v2024_1_T_WISE6_DisaggregatedData.csv')
+dd = read_csv('~/Downloads/Waterbase_v2024_1_T_WISE6_AggregatedData.csv')
+qq2 = unique(dd$observedPropertyDeterminandLabel)
+grep('microb', qq2, ignore.case = T, value=T)
+grep('coli', qq2, ignore.case = T, value=T)
+grep('cocc', qq2, ignore.case = T, value=T)
+grep('bact', qq2, ignore.case = T, value=T)
+library(readxl)
+xx = read_xlsx('~/Downloads/bw_assessment_eea_datahub_1990_2024.xlsx', sheet = 2)
+xx
 
-con <- dbConnect(SQLite(), file.path(rawdir, 'Waterbase_v2024_1_WISE6_DisaggregatedData.sqlite'))
+library(RSQLite)
+con <- dbConnect(SQLite(), '~/Downloads/Waterbase_v2023_1_WISE2.sqlite')
+# con <- dbConnect(SQLite(), file.path(rawdir, 'Waterbase_v2024_1_WISE6_DisaggregatedData.sqlite'))
 # con <- dbConnect(SQLite(), file.path(rawdir, 'Waterbase_v2024_1_WISE2.sqlite'))
 dbListTables(con)
 df <- dbGetQuery(
@@ -32,14 +44,18 @@ df <- dbGetQuery(
 )
 df <- dbGetQuery(
     con,
-    # 'SELECT * FROM T_WISE2_BiologyEQRData
-    # WHERE observedPropertyDeterminandBiologyEQRCode LIKE "EEA%"'
-    'SELECT * FROM T_WISE6_DisaggregatedData
-    WHERE observedPropertyDeterminandCode LIKE "EEA%"'
+    'SELECT * FROM T_WISE2_BiologyEQRData
+    WHERE observedPropertyDeterminandLabel LIKE "%coli%"'
+    # WHERE observedPropertyDeterminandBiologyEQRCode LIKE "EEA_15%"'
+
+    # 'SELECT * FROM T_WISE6_DisaggregatedData
+    # WHERE observedPropertyDeterminandCode LIKE "EEA%"'
     # WHERE observedPropertyDeterminandCode IN ("EEA_15-01-0","EEA_15-04-3")'
 )
-
 dbDisconnect(con)
+
+library(sf)
+xx = st_read('~/Downloads/flerp/SHP/2024.shp')
 
 
 # ms <- read_(file.path(ch, 'metadata.xlsx'), sheet = 'Station_Metadata') %>%
@@ -94,4 +110,4 @@ dd <- dd %>%
            unit = 'CFU/100mL') %>%
     relocate(unit, .before = orig_unit)
 
-write_feather(dd, file.path(mungedir, 'gemstat_harmonized.feather'))
+write_feather(dd, file.path(mungedir, 'gemstat_munged.feather'))

@@ -1,3 +1,4 @@
 name,path
 rawdir,data/raw
-mungedir,data/harmonized
+mungedir,data/munged
+harmonizedir,data/harmonized

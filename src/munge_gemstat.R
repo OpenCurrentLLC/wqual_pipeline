@@ -73,4 +73,4 @@ dd <- dd %>%
          source = 'GEMStat') %>%
   relocate(unit, .before = orig_unit)
 
-write_feather(dd, file.path(mungedir, 'gemstat_harmonized.feather'))
+write_feather(dd, file.path(mungedir, 'gemstat_munged.feather'))

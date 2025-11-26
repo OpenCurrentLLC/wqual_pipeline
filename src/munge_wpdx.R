@@ -31,4 +31,4 @@ d <- d %>%
            loc_type = water_source_clean, unit, orig_unit, org = src, method,
            censor_side, source)
 
-write_feather(d, file.path(mungedir, 'wpdx_harmonized.feather'))
+write_feather(d, file.path(mungedir, 'wpdx_munged.feather'))

@@ -25,4 +25,4 @@ d <- d %>%
            lon = longitude, state, loc_type, unit,
            orig_unit, org, method, censor_side, source)
 
-write_feather(d, file.path(mungedir, 'ana_harmonized.feather'))
+write_feather(d, file.path(mungedir, 'ana_munged_annual.feather'))

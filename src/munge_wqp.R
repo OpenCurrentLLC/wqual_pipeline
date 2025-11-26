@@ -311,12 +311,12 @@ for (i in seq_along(states_held)) {
 
   ## average duplicates
 
-  d <- d %>%
-    mutate(
-      lon = st_coordinates(.)[, 1],
-      lat = st_coordinates(.)[, 2]
-    ) %>%
-    st_set_geometry(NULL)
+  # d <- d %>%
+  #   mutate(
+  #     lon = st_coordinates(.)[, 1],
+  #     lat = st_coordinates(.)[, 2]
+  #   ) %>%
+  #   st_set_geometry(NULL)
 
   setDT(d)
 
@@ -324,7 +324,7 @@ for (i in seq_along(states_held)) {
     c(.SD[1L], .(val = mean(filled, na.rm = TRUE))),
     by = .(date, time, Result_Characteristic, lat, lon),
     .SDcols = c(
-      "tz",
+      # "tz",
       "Location_State",
       "Location_Type",
       "Location_Identifier",
@@ -340,10 +340,13 @@ for (i in seq_along(states_held)) {
   ## final filter and much-needed column organization
   out <- d %>%
     filter(!is.na(val)) %>%
+    mutate(unit = 'CFU/100mL',
+           source = 'WQP') %>%
     select(
       date,
-      time_utc = time,
-      tz_local = tz,
+      time_local = time,
+      # time_utc = time,
+      # tz_local = tz,
       var = Result_Characteristic,
       val,
       site_id = Location_Identifier,
@@ -351,11 +354,13 @@ for (i in seq_along(states_held)) {
       lon,
       state = Location_State,
       loc_type = Location_Type,
+      unit,
       orig_unit,
       org = Org_Identifier,
       USGSpcode,
       method = ResultAnalyticalMethod_Name,
-      censor_side
+      censor_side,
+      source
     ) %>%
     bind_rows(out)
 
@@ -363,8 +368,7 @@ for (i in seq_along(states_held)) {
 }
 
 out %>%
-  mutate(source = 'WQP') %>%
-  write_feather(file.path(mungedir, '..', 'wqp_harmonized.feather'))
+  write_feather(file.path(mungedir, '..', 'wqp_munged.feather'))
 
 ## stats: uncomment mid-loop section to record them
 

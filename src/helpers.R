@@ -313,6 +313,66 @@ standardize_ecoli_units <- function(
   return(df)
 }
 
+has_kw <- function(x, pat) {
+  !is.na(x) & grepl(pat, x, ignore.case = TRUE, perl = TRUE)
+}
+
+classify_condition <- function(x) {
+  is_left <- has_kw(
+    x,
+    "\\b(not\\s*detected|below|<\\s*(p?ql|dl)|at\\s*(detection|reporting)\\s*limit)\\b|^\\s*below\\b"
+  )
+  is_right <- has_kw(
+    x,
+    "\\b(above|>\\s*(p?ql)|greater\\s*than|exceed(ed|s)?)\\b|present\\s*>\\s*(p?ql)"
+  )
+  is_between <- has_kw(x, "between|detected\\s*not\\s*quantified|DNQ")
+  is_notrep <- has_kw(x, "^\\s*not\\s*reported\\s*$")
+  out <- rep(NA_character_, length(x))
+  out[is_left & !is_right] <- "left"
+  out[is_right & !is_left] <- "right"
+  out[is_between] <- "between"
+  out[is_notrep] <- "not_reported"
+  out[is.na(out)] <- 'unknown'
+  out
+}
+
+# text-based type parsing
+is_upper_type <- function(x) {
+  has_kw(
+    x,
+    "\\bupper(\\b|_)|\\bUL\\b|upper\\s*quantitation|upper\\s*reporting"
+  )
+}
+is_lower_type <- function(x) {
+  has_kw(
+    x,
+    paste(
+      c(
+        "lower(\\b|_)",
+        "minimum(\\b|_)",
+        "method\\s*detection",
+        "practical\\s*quantitation",
+        "limit\\s*of\\s*detection",
+        "^\\s*detection\\s*limit\\s*$",
+        "instrument\\s*detection",
+        "sample(-specific)?(\\s*min)?\\s*detect(ion)?",
+        "laboratory\\s*reporting",
+        "reporting\\s*level",
+        "minimum\\s*reporting\\s*level",
+        "estimated(\\s*quantitation)?",
+        "long\\s*term\\s*method\\s*detection",
+        "water\\s*quality\\s*standard"
+      ),
+      collapse = "|"
+    )
+  )
+}
+
+is_ambig_type <- function(x) {
+  has_kw(x, "\\bcensoring\\s*level\\b|^\\s*(detection\\s*limit)\\s*$")
+}
+
 apply_detection_limits <- function(
   df,
   value_col = "val_std",
@@ -327,65 +387,6 @@ apply_detection_limits <- function(
   LEFT_MAX = 10, # <= plausibly a left-censor DL
   RIGHT_MIN = 100 # >= plausibly a right-censor UL
 ) {
-  has_kw <- function(x, pat) {
-    !is.na(x) & grepl(pat, x, ignore.case = TRUE, perl = TRUE)
-  }
-
-  classify_condition <- function(x) {
-    is_left <- has_kw(
-      x,
-      "\\b(not\\s*detected|below|<\\s*(p?ql|dl)|at\\s*(detection|reporting)\\s*limit)\\b|^\\s*below\\b"
-    )
-    is_right <- has_kw(
-      x,
-      "\\b(above|>\\s*(p?ql)|greater\\s*than|exceed(ed|s)?)\\b|present\\s*>\\s*(p?ql)"
-    )
-    is_between <- has_kw(x, "between|detected\\s*not\\s*quantified|DNQ")
-    is_notrep <- has_kw(x, "^\\s*not\\s*reported\\s*$")
-    out <- rep(NA_character_, length(x))
-    out[is_left & !is_right] <- "left"
-    out[is_right & !is_left] <- "right"
-    out[is_between] <- "between"
-    out[is_notrep] <- "not_reported"
-    out[is.na(out)] <- 'unknown'
-    out
-  }
-
-  # text-based type parsing
-  is_upper_type <- function(x) {
-    has_kw(
-      x,
-      "\\bupper(\\b|_)|\\bUL\\b|upper\\s*quantitation|upper\\s*reporting"
-    )
-  }
-  is_lower_type <- function(x) {
-    has_kw(
-      x,
-      paste(
-        c(
-          "lower(\\b|_)",
-          "minimum(\\b|_)",
-          "method\\s*detection",
-          "practical\\s*quantitation",
-          "limit\\s*of\\s*detection",
-          "^\\s*detection\\s*limit\\s*$",
-          "instrument\\s*detection",
-          "sample(-specific)?(\\s*min)?\\s*detect(ion)?",
-          "laboratory\\s*reporting",
-          "reporting\\s*level",
-          "minimum\\s*reporting\\s*level",
-          "estimated(\\s*quantitation)?",
-          "long\\s*term\\s*method\\s*detection",
-          "water\\s*quality\\s*standard"
-        ),
-        collapse = "|"
-      )
-    )
-  }
-
-  is_ambig_type <- function(x) {
-    has_kw(x, "\\bcensoring\\s*level\\b|^\\s*(detection\\s*limit)\\s*$")
-  }
 
   v <- df[[value_col]]
   cond_raw <- df[[condition_col]]
@@ -527,4 +528,870 @@ apply_detection_limits <- function(
   out[["dl_used"]] <- dl_used
 
   return(out)
+}
+
+## eionet helpers ####
+
+## --------------HELPER UTILS --------------------------
+
+slugify <- function(x) {
+  x %>%
+    tolower() %>%
+    str_replace_all("[^a-z0-9]+", "_") %>%
+    str_replace_all("^_+|_+$", "")
+}
+
+safe_request <- function(url) {
+  Sys.sleep(REQUEST_DELAY)
+  req <- request(url) |>
+    req_user_agent("eionet-bwd-crawler (R/httr2)")
+
+  resp <- tryCatch(
+    req_perform(req),
+    error = function(e) {
+      message("Request failed for URL: ", url, " (", conditionMessage(e), ")")
+      return(NULL)
+    }
+  )
+  resp
+}
+
+safe_request_form <- function(url, method = "get", body = list()) {
+  Sys.sleep(REQUEST_DELAY)
+  req <- request(url) |>
+    req_user_agent("eionet-bwd-crawler (R/httr2)")
+  if (tolower(method) == "post") {
+    req <- req_body_form(req, body)
+  } else {
+    req <- req_url_query(req, !!!body)
+  }
+  resp <- tryCatch(
+    req_perform(req),
+    error = function(e) {
+      message("Form request failed for URL: ", url, " (", conditionMessage(e), ")")
+      return(NULL)
+    }
+  )
+  resp
+}
+
+## ------------- STEP 1: FORM DISCOVERY ------------------
+
+get_bathing_obligations <- function() {
+  message("Fetching Search by obligation page...")
+  resp <- safe_request(SEARCH_URL)
+  if (is.null(resp)) stop("Could not fetch search page")
+
+  doc  <- resp %>% resp_body_html()
+
+  # All options
+  opts   <- html_elements(doc, "option")
+  labels <- html_text2(opts)
+  values <- html_attr(opts, "value")
+
+  df <- tibble(
+    label = labels,
+    value = values
+  ) %>%
+    filter(str_detect(label, fixed("[Bathing Water]", ignore_case = TRUE)))
+
+  if (nrow(df) == 0) {
+    stop("No Bathing Water options found")
+  }
+
+  # Optional: restrict to specific obligations using your BATHING_PATTERNS
+  if (exists("BATHING_PATTERNS")) {
+    pattern_regex <- paste0(BATHING_PATTERNS, collapse = "|")
+    df <- df %>% filter(str_detect(label, pattern_regex))
+    if (nrow(df) == 0) {
+      stop("No Bathing Water obligations matched BATHING_PATTERNS")
+    }
+  }
+
+  # Take the first Bathing Water option and walk up: option -> optgroup -> select -> form
+  bwd_label <- df$label[1]
+  opt_node  <- opts[labels == bwd_label][[1]]
+
+  # Parent is <optgroup>, its parent is <select>
+  parent1      <- xml_parent(opt_node)
+  select_node  <- if (xml_name(parent1) == "select") {
+    parent1
+  } else {
+    xml_parent(parent1)
+  }
+
+  if (is.na(select_node) || xml_name(select_node) != "select") {
+    stop("Could not find <select> ancestor for Bathing Water option")
+  }
+
+  field_name <- xml_attr(select_node, "name")
+  if (is.na(field_name) || field_name == "") {
+    stop("Bathing Water <select> has no name attribute")
+  }
+
+  form_node <- xml_find_first(select_node, "ancestor::form[1]")
+  if (is.na(form_node)) {
+    stop("Could not find parent <form> for Bathing Water <select>")
+  }
+
+  action <- xml_attr(form_node, "action")
+  method <- xml_attr(form_node, "method")
+  if (is.na(method) || method == "") method <- "get"
+  action_url <- xml2::url_absolute(action, SEARCH_URL)
+
+  message("Discovered Bathing Water obligations:")
+  print(df)
+
+  list(
+    obligations = df,
+    field_name  = field_name,
+    action_url  = action_url,
+    method      = tolower(method)
+  )
+}
+
+
+## ------------- STEP 2: ENVELOPE DISCOVERY ------------------
+
+parse_deliveries_page <- function(doc, obligation_label, obligation_value) {
+  # Assumes it's the ROD /deliveries page
+  tbls <- rvest::html_elements(doc, "table")
+  if (length(tbls) == 0L) return(tibble::tibble())
+
+  # Usually there's one main deliveries table – take the first with “Delivery Title”
+  deliveries_tbl <- NULL
+  for (tbl in tbls) {
+    hdr <- rvest::html_table(tbl, header = FALSE, fill = TRUE)[1, ]
+    if (any(stringr::str_detect(as.character(unlist(hdr)), "Delivery Title"))) {
+      deliveries_tbl <- tbl
+      break
+    }
+  }
+  if (is.null(deliveries_tbl)) return(tibble::tibble())
+
+  df <- rvest::html_table(deliveries_tbl, header = TRUE, fill = TRUE)
+
+  # First link in each row is the CDR envelope
+  rows <- rvest::html_elements(deliveries_tbl, "tr")[-1]
+  envelope_urls <- vapply(
+    rows,
+    function(tr) {
+      l <- rvest::html_elements(tr, "a[href*='cdr.eionet.europa.eu']")
+      if (length(l) == 0L) NA_character_ else rvest::html_attr(l[[1]], "href")
+    },
+    character(1)
+  )
+
+  df$envelope_url      <- envelope_urls
+  df$obligation_label  <- obligation_label
+  df$obligation_value  <- obligation_value
+
+  df
+}
+
+parse_envelope_results_page <- function(html_doc, source_obligation_label) {
+  # Assume the main results table is the first <table>.
+  tbl_node <- html_element(html_doc, "table")
+  if (is.na(tbl_node)) {
+    message("No <table> found on results page for obligation: ",
+            source_obligation_label)
+    return(tibble())
+  }
+
+  df <- html_table(tbl_node, header = TRUE, fill = TRUE)
+
+  # Add envelope URLs: for each data row, take the first <a> in that row.
+  rows <- html_elements(tbl_node, "tr")
+  if (length(rows) <= 1) {
+    return(tibble())
+  }
+
+  data_rows <- rows[-1]  # drop header row
+
+  links <- map_chr(
+    data_rows,
+    function(tr_node) {
+      a <- html_element(tr_node, "a")
+      if (is.na(a)) return(NA_character_)
+      href <- html_attr(a, "href")
+      if (is.na(href)) return(NA_character_)
+      url_absolute(href, BASE_URL)
+    }
+  )
+
+  df$envelope_url <- links
+  df$obligation_label <- source_obligation_label
+
+  df
+}
+
+find_next_page_url <- function(html_doc) {
+  # Very simple pagination: look for an <a> with text containing "Next"
+  next_node <- html_elements(html_doc, "a") %>%
+    keep(~ str_detect(html_text2(.x), regex("next", ignore_case = TRUE))) %>%
+    pluck(1, .default = NA)
+
+  if (is.na(next_node)) return(NULL)
+
+  href <- html_attr(next_node, "href")
+  if (is.na(href) || href == "") return(NULL)
+
+  url_absolute(href, BASE_URL)
+}
+
+get_envelopes_for_obligation <- function(obligation_row, form_info) {
+  label <- obligation_row$label
+  value <- obligation_row$value
+
+  message("Retrieving envelopes for obligation: ", label)
+
+  page_num <- 1
+  all_rows <- list()
+  next_url <- form_info$action_url
+
+  # First request is via form submission with selected dataflow
+  base_body <- list()
+  base_body[[form_info$field_name]] <- value
+
+  resp <- safe_request_form(next_url, method = form_info$method, body = base_body)
+  if (is.null(resp)){
+    warning('nothing here (?):', next_url)
+    return(tibble())
+  }
+
+  doc <- resp %>% resp_body_html()
+  all_rows[[page_num]] <- parse_envelope_results_page(doc, label)
+
+  # Try to follow "Next" links, if any
+  repeat {
+    page_num <- page_num + 1
+    next_page_url <- find_next_page_url(doc)
+    if (is.null(next_page_url)) break
+
+    message("  Following next page: ", next_page_url)
+    resp <- safe_request(next_page_url)
+    if (is.null(resp)) break
+    doc <- resp %>% resp_body_html()
+    all_rows[[page_num]] <- parse_envelope_results_page(doc, label)
+  }
+
+  bind_rows(all_rows)
+}
+
+## ------------- STEP 3: FILE DISCOVERY IN ENVELOPES ----------
+
+parse_envelope_files <- function(envelope_row) {
+  env_url <- envelope_row$envelope_url
+  if (is.na(env_url) || env_url == "") return(tibble())
+
+  message("  Parsing envelope: ", env_url)
+
+  resp <- safe_request(env_url)
+  if (is.null(resp)) return(tibble())
+
+  doc <- resp %>% resp_body_html()
+
+  # Find all links that end in "/manage_document"
+  links <- html_elements(doc, "a")
+  hrefs <- html_attr(links, "href")
+  texts <- html_text2(links)
+
+  mask_manage <- !is.na(hrefs) & str_detect(hrefs, "/manage_document$")
+  manage_links <- links[mask_manage]
+  manage_hrefs <- hrefs[mask_manage]
+  manage_texts <- texts[mask_manage]
+
+  # Keep only those that look like actual files of interest:
+  # - File name text ends with .xls/.xlsx/.xml (case-insensitive)
+  mask_files <- str_detect(
+    manage_texts,
+    regex("\\.(xls|xlsx|xml|gml|PAR|GEN|GEO)$", ignore_case = TRUE)
+  )
+
+  manage_links <- manage_links[mask_files]
+  manage_hrefs <- manage_hrefs[mask_files]
+  manage_texts <- manage_texts[mask_files]
+
+  if (length(manage_hrefs) == 0) {
+    message("    No matching files found in envelope.")
+    return(tibble())
+  }
+
+  tibble(
+    envelope_url   = env_url,
+    obligation_label = envelope_row$obligation_label %||% NA_character_,
+    file_name      = manage_texts,
+    manage_url     = url_absolute(manage_hrefs, env_url),
+    # Direct URL: drop trailing "/manage_document" if present.
+    file_url       = url_absolute(str_replace(manage_hrefs, "/manage_document$", ""),
+                                  paste0(env_url, '/'))
+    # file_url       = ifelse(
+    #   str_detect(manage_hrefs, "/manage_document$"),
+    #   url_absolute(str_replace(manage_hrefs, "/manage_document$", ""), env_url),
+    #   url_absolute(manage_hrefs, env_url)
+  )
+}
+
+## ------------- STEP 4: FILE DOWNLOAD ------------------------
+
+download_file_row <- function(row, base_dir) {
+  url  <- row$file_url
+  name <- row$file_name
+  country <- row$Coverage %||% row$Country %||% "unknown_country"
+  period  <- row$`Period covered` %||% row$Period    %||% row$`Reporting year` %||% row$Year %||% ""
+
+  # Derive year from Period (first 4-digit number)
+  year <- str_extract(period, "^\\d{4}")
+  if (is.na(year)) year <- "unknown_year"
+
+  obligation_slug <- slugify(row$obligation_label %||% "unknown_obligation")
+  country_slug    <- slugify(country)
+  year_slug       <- slugify(year)
+
+  out_dir <- file.path(base_dir, country_slug, obligation_slug, year_slug)
+  dir_create(out_dir, recurse = TRUE)
+
+  out_path <- file.path(out_dir, name)
+
+  # Skip if file already exists
+  if (file_exists(out_path)) {
+    message("    File already exists, skipping: ", out_path)
+    return(out_path)
+  }
+
+  if (is.na(url)) {
+    message("    Missing URL for: ", out_path)
+    return(NA_character_)
+  }
+
+  message("    Downloading: ", url, " -> ", out_path)
+
+  resp <- safe_request(url)
+  if (is.null(resp)) {
+    message("    Failed to download: ", url)
+    return(NA_character_)
+  }
+
+  if (resp_status(resp) >= 400) {
+    message("    HTTP error ", resp_status(resp), " for: ", url)
+    return(NA_character_)
+  }
+
+  if(! length(resp$body)){
+    message("    Empty response for: ", url)
+    return(NA_character_)
+  }
+
+  writeBin(resp_body_raw(resp), out_path)
+  out_path
+}
+
+download_all_files <- function(files_df, envelopes_df, base_dir = DOWNLOAD_DIR) {
+  # Join files with envelope metadata so we have Country/Period/etc
+  joined <- files_df %>%
+    left_join(envelopes_df,
+              by = c("envelope_url", "obligation_label"),
+              suffix = c("_file", "_env"))
+
+  joined$local_path <- NA_character_
+
+  for (i in seq_len(nrow(joined))) {
+    print(i)
+    row <- joined[i, ]
+    path <- download_file_row(row, base_dir)
+    joined$local_path[i] <- path
+  }
+
+  joined
+}
+
+## ------------- STEP 5: EXTRACT -------------------------------
+
+parse_gml <- function(f){
+
+  gml <- read_xml(f)
+
+  # Find all ProtectedAreaPoint features
+  features <- xml_find_all(gml, "//*[local-name()='ProtectedAreaPoint']")
+
+  out <- map_df(features, function(f) {
+    # ID-ish fields (you can pick your favorite)
+    local_id   <- xml_text(xml_find_first(f, ".//*[local-name()='inspireIdLocalId']"))
+    thematic   <- xml_text(xml_find_first(f, ".//*[local-name()='thematicIdIdentifier']"))
+    name_text  <- xml_text(xml_find_first(f, ".//*[local-name()='nameText']"))
+    zone_type  <- xml_text(xml_find_first(f, ".//*[local-name()='zoneType']"))
+    spec_type  <- xml_text(xml_find_first(f, ".//*[local-name()='specialisedZoneType']"))
+
+    # Geometry: use the point inside MultiPoint
+    pos <- xml_text(xml_find_first(f, ".//*[local-name()='MultiPoint']//*[local-name()='pos']"))
+    coords <- as.numeric(str_split(str_squish(pos), "\\s+", simplify = TRUE))
+    lat <- coords[1]
+    lon <- coords[2]
+
+    tibble(
+      inspire_local_id = local_id,
+      thematic_id      = thematic,
+      name             = name_text,
+      zone_type        = zone_type,
+      specialized_type = spec_type,
+      lat              = lat,
+      lon              = lon
+    )
+  })
+
+  out
+}
+
+# Get text of first node whose local-name() is `lname` under `ctx`
+# get_text_local <- function(ctx, lname) {
+#   node <- xml_find_first(ctx, sprintf(".//*[local-name()='%s']", lname))
+#   if (inherits(node, "xml_missing")) return(NA_character_)
+#   xml_text(node)
+# }
+get_text_local <- function(ctx, names) {
+  # names can be a scalar or vector of possible synonymous keys
+  xpath <- xpath_for_local_names(names)
+  node  <- xml2::xml_find_first(ctx, xpath)
+  if (inherits(node, "xml_missing")) return(NA_character_)
+  xml2::xml_text(node)
+}
+
+
+# Get numeric text, with some defensive NA handling
+# get_num_local <- function(ctx, lname, na = c("", "NA", "NaN", "-9999", "-9999.0")) {
+#   txt <- get_text_local(ctx, lname)
+#   if (all(is.na(txt))) return(NA_real_)
+#   parse_double(txt, na = na)
+# }
+get_num_local <- function(ctx, names,
+                          na = c("", "NA", "NaN", "-9999", "-9999.0")) {
+  txt <- get_text_local(ctx, names)
+  if (all(is.na(txt))) return(NA_real_)
+  readr::parse_double(txt, na = na)
+}
+
+xpath_for_local_names <- function(names) {
+  # case-insensitive via translate(..., 'A..Z','a..z')
+  lowered <- tolower(names)
+  clauses <- sprintf(
+    "translate(local-name(), 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz') = '%s'",
+    lowered
+  )
+  paste0(".//*[", paste(clauses, collapse = " or "), "]")
+}
+
+# does the document contain *any* of these element names (case-insensitive)?
+has_any_local <- function(doc_or_node, names) {
+  xpath <- xpath_for_local_names(names)
+  !inherits(xml2::xml_find_first(doc_or_node, xpath), "xml_missing")
+}
+
+# ------------------------------
+# for identifying files:
+# ------------------------------
+
+MONITORING_CONC_KEYS <- c(
+  "ConcIE",
+  "ConcEC",
+  "intestinalEnterococciValue",
+  "escherichiaColiValue"
+)
+
+COORD_KEYS <- c(
+  "Longitude_BW",
+  "Latitude_BW",
+  "Longitude",
+  "Latitude"
+)
+
+# ------------------------------
+# Monitoring synonyms
+# ------------------------------
+
+IE_KEYS <- c(
+  "ConcIE", "concIE",
+  "intestinalEnterococciValue", "intestinalEnterococci",
+  "enterococciValue", "enterococci",
+  "IEValue", "EnterococciValue",
+  "IE", "InEntValue"
+)
+
+EC_KEYS <- c(
+  "ConcEC", "concEC",
+  "escherichiaColiValue", "escherichiaColi",
+  "eColiValue", "EColiValue",
+  "ECValue", "EcoliValue",
+  "EC"
+)
+
+EC_STATUS_KEYS <- c(
+  "escherichiaColiStatus", "ECStatus", "EColiStatus",
+  "EcoliStatus", "StatusEC",
+  "MicrobiologicalStatus",
+  "ParameterStatus"   # shared status field
+)
+
+IE_STATUS_KEYS <- c(
+  "IEStatus", "enterococciStatus", "intestinalEnterococciStatus",
+  "StatusIE", "ParameterStatus"
+)
+
+DATE_KEYS <- c(
+  "SampleDate", "sampleDate",
+  "MonitoringDate", "SamplingDate",
+  "DateOfSample", "SampleDateTime",
+  "date", "Date", "datetime"
+)
+
+# ------------------------------
+# ID fields
+# ------------------------------
+
+# BWID_KEYS <- c(
+#   "BWID", "bwid",
+#   "BathingWaterIdentifier", "bathingWaterIdentifier",
+#   "BathingWaterId", "BWKey", "bwKey",
+#   "SiteID", "SiteCode"
+# )
+BWID_KEYS <- c(
+  "BWID", "bwid",
+  "BathingWaterIdentifier", "bathingWaterIdentifier",
+  "BathingWaterId", "BathingWaterID",
+  "SiteID", "SiteCode"   # sometimes ambiguous, but belongs here
+)
+BWKEY_KEYS <- c(
+  "BWKey", "bwKey",
+  "BWDKey",           # some old templates
+  "BathingWaterKey"   # rare but exists
+)
+
+
+GROUP_KEYS <- c(
+  "GroupID", "groupId",
+  "GroupIdentifier", "GroupCode"
+)
+
+REMARKS_KEYS <- c("Rem", "Remarks", "Comment", "Comments")
+
+# ------------------------------
+# Location fields
+# ------------------------------
+
+LONGITUDE_KEYS <- c(
+  "Longitude_BW", "Longitude",
+  "lon", "Lon", "Long",
+  "xCoord", "X",
+  "Easting", "East"
+)
+
+LATITUDE_KEYS <- c(
+  "Latitude_BW", "Latitude",
+  "lat", "Lat",
+  "yCoord", "Y",
+  "Northing", "North"
+)
+
+COORDSYS_KEYS <- c(
+  "Coordsys_BW", "CoordinateSystem",
+  "CoordSystem", "CRS", "EPSG", "SRS", "SpatialRef"
+)
+
+# ------------------------------
+# Names
+# ------------------------------
+
+BWNAME_KEYS <- c(
+  "BWName", "BathingWaterName",
+  "bathingWaterName", "Name"
+)
+
+SHORTNAME_KEYS <- c(
+  "ShortBWName", "ShortName", "BWShortName"
+)
+
+# ------------------------------
+# Hydrologic context
+# ------------------------------
+
+RBDID_KEYS <- c("RBDID", "RbdId", "RiverBasinDistrictID")
+RBDNAME_KEYS <- c("RBDName", "RbdName", "RiverBasinDistrictName")
+
+RBDSUID_KEYS <- c("RBDSUID")
+RBDSUNAME_KEYS <- c("RBDSUName")
+
+WBID_KEYS <- c("WBID", "WaterBodyID")
+WBNAME_KEYS <- c("WBName", "WaterBodyName")
+
+NWUNITID_KEYS <- c("NWUnitID", "NationalWaterUnitID")
+NWUNITNAME_KEYS <- c("NWUnitName")
+
+# ------------------------------
+# Bathing-water attributes
+# ------------------------------
+
+BWTYPE_KEYS <- c("BWType", "BWaterType")
+BWYEAR_KEYS <- c("Year_BW", "BathingWaterYear", "SeasonYear")
+BWCAT_KEYS <- c("BWaterCat", "BathingWaterCategory", "Category")
+CLOSED_KEYS <- c("Closed", "Closure", "BWClosed", "IsClosed")
+CHANGE_KEYS <- c("Change", "Changes")
+SPECGEOCON_KEYS <- c("SpecGeoCon", "SpecialGeographicalConditions")
+
+
+# Detect whether a doc "looks like" a monitoring or identified-BW XML
+detect_bwq_xml_type <- function(doc) {
+
+  # has_conc <- length(xml_find_first(doc, ".//*[local-name()='ConcIE' or local-name()='ConcEC']")) > 0
+  # has_coords <- length(xml_find_first(doc, ".//*[local-name()='Longitude_BW' or local-name()='Latitude_BW']")) > 0
+  has_conc   <- has_any_local(doc, MONITORING_CONC_KEYS)
+  has_coords <- has_any_local(doc, COORD_KEYS)
+
+  nodes <- xml2::xml_find_all(doc, ".//*")
+  keys  <- unique(xml2::xml_name(nodes))
+
+  if(has_conc){
+    mon_keys_seen <<- union(mon_keys_seen, keys)
+  } else if(has_coords){
+    id_keys_seen <<- union(id_keys_seen, keys)
+  } else {
+    unk_keys_seen <<- union(unk_keys_seen, keys)
+  }
+
+  case_when(
+    has_conc   ~ "monitoring",
+    has_coords ~ "identified",
+    TRUE       ~ "unknown"
+  )
+}
+
+# ---- monitoring results parser ---------------------------------------
+
+parse_bwq_monitoring_xml <- function(file) {
+  doc <- read_xml(file)
+
+  # conc_nodes <- xml_find_all(doc, ".//*[local-name()='ConcIE' or local-name()='ConcEC']")
+  conc_nodes <- xml_find_all(doc, xpath_for_local_names(MONITORING_CONC_KEYS))
+
+  if (length(conc_nodes) == 0) {
+    return(tibble(
+      file = character(0),
+      doc_type = character(0),
+      BWID = character(0),
+      BWKEY = character(0),
+      GroupID = character(0),
+      SampleDate = character(0),
+      ConcIE = character(0),
+      ConcEC = character(0),
+      IEStatus = character(0),
+      ECStatus = character(0),
+      Remarks = character(0)
+    ))
+  }
+
+  # Heuristic: each ConcIE/ConcEC lives in a "row" whose parent groups the columns
+  row_nodes <- unique(xml_parent(conc_nodes))
+
+  df <- map_dfr(row_nodes, function(row) {
+    # bwid  <- get_text_local(row, "BWID")
+    # gid   <- get_text_local(row, "GroupID")
+    # date  <- get_text_local(row, "SampleDate")
+    # conc_ie <- get_text_local(row, c("ConcIE", "intestinalEnterococciValue"))
+    # conc_ec <- get_text_local(row, c("ConcEC", "escherichiaColiValue"))
+    bwid   <- get_text_local(row, BWID_KEYS)
+    bwkey   <- get_text_local(row, BWKEY_KEYS)
+    gid    <- get_text_local(row, GROUP_KEYS)
+    date   <- get_text_local(row, DATE_KEYS)
+    conc_ie <- get_text_local(row, IE_KEYS)
+    conc_ec <- get_text_local(row, EC_KEYS)
+    ec_status <- get_text_local(row, EC_STATUS_KEYS)
+    ie_status <- get_text_local(row, IE_STATUS_KEYS)
+
+    # Remarks sometimes called Rem, sometimes Remarks, possibly empty
+    rem1 <- get_text_local(row, "Rem")
+    rem2 <- get_text_local(row, "Remarks")
+    com1 <- get_text_local(row, "Comment")
+    com2 <- get_text_local(row, "Comments")
+    rem <- dplyr::coalesce(na_if(rem1, ""), na_if(rem2, ""), na_if(com1, ""), na_if(com2, ""))
+
+    tibble(
+      BWID = bwid,
+      BWKEY = bwkey,
+      GroupID = gid,
+      SampleDate_raw = date,
+      ConcIE = conc_ie,
+      ConcEC = conc_ec,
+      IEStatus = ie_status,
+      ECStatus = ec_status,
+      Remarks = rem
+    )
+  })
+
+  df <- df %>%
+    mutate(
+      # SampleDate = suppressWarnings(ymd(SampleDate_raw)),
+      file = file,
+      doc_type = "monitoring",
+      .before = 1
+    ) %>%
+    select(file, doc_type, BWID, BWKEY, GroupID, SampleDate = SampleDate_raw,
+           ConcIE, ConcEC, IEStatus, ECStatus, Remarks)
+
+  df
+}
+
+# ---- identified bathing waters parser (locations) --------------------
+
+parse_bwq_identified_xml <- function(file) {
+  doc <- read_xml(file)
+
+  # coord_nodes <- xml_find_all(doc, ".//*[local-name()='Longitude_BW' or local-name()='Latitude_BW']")
+  coord_nodes <- xml_find_all(doc, xpath_for_local_names(COORD_KEYS))
+
+  if (length(coord_nodes) == 0) {
+    return(tibble(
+      file = character(0),
+      doc_type = character(0),
+      BWID = character(0),
+      BWName = character(0),
+      ShortName = character(0),
+      ShortBWName = character(0),
+      GroupID = character(0),
+      Longitude_BW = character(0),
+      Latitude_BW = character(0),
+      Coordsys_BW = character(0),
+      RBDID = character(0),
+      RBDSUID = character(0),
+      WBID = character(0),
+      NWUnitID = character(0),
+      BWKey = character(0),
+      Year_BW = character(0)
+    ))
+  }
+
+  row_nodes <- unique(xml_parent(coord_nodes))
+
+  df <- map_dfr(row_nodes, function(row) {
+    # bwid   <- get_text_local(row, c("BWID", 'bathingWaterIdentifier'))
+    bwid   <- get_text_local(row, BWID_KEYS)
+    # bwname <- get_text_local(row, "BWName")
+    bwname <- get_text_local(row, BWNAME_KEYS)
+    # short <- get_text_local(row, "ShortName")
+    # bwshort <- get_text_local(row, "ShortBWName")
+    bwshort <- get_text_local(row, SHORTNAME_KEYS)
+    # gid    <- get_text_local(row, "GroupID")
+    gid    <- get_text_local(row, GROUP_KEYS)
+    # lon    <- get_text_local(row, c("Longitude_BW", 'Longitude'))
+    # lat    <- get_text_local(row, c("Latitude_BW", 'Latitude'))
+    lon     <- get_text_local(row, LONGITUDE_KEYS)
+    lat     <- get_text_local(row, LATITUDE_KEYS)
+    # coordsys <- get_text_local(row, "Coordsys_BW")
+    coordsys <- get_text_local(row, COORDSYS_KEYS)
+    # rbdid <- get_text_local(row, "RBDID")
+    rbdid <- get_text_local(row, RBDID_KEYS)
+    # rbdsuid <- get_text_local(row, "RBDSUID")
+    rbdsuid <- get_text_local(row, RBDSUID_KEYS)
+    # wbid <- get_text_local(row, "WBID")
+    wbid <- get_text_local(row, WBID_KEYS)
+    # unitid <- get_text_local(row, "NWUnitID")
+    unitid <- get_text_local(row, NWUNITID_KEYS)
+    # bwkey <- get_text_local(row, "BWKey")
+    bwkey <- get_text_local(row, BWKEY_KEYS)
+    # yearbw <- get_text_local(row, "Year_BW")
+    yearbw <- get_text_local(row, BWYEAR_KEYS)
+
+    tibble(
+      BWID = bwid,
+      BWName = bwname,
+      ShortBWName = bwshort,
+      # ShortName = short,
+      GroupID = gid,
+      Longitude_BW = lon,
+      Latitude_BW = lat,
+      Coordsys_BW = coordsys,
+      RBDID = rbdid,
+      RBDSUID = rbdsuid,
+      WBID = wbid,
+      NWUnitID = unitid,
+      BWKey = bwkey,
+      Year_BW = yearbw
+    )
+  })
+
+  df <- df %>%
+    mutate(
+      file = file,
+      doc_type = "identified",
+      .before = 1
+    )
+
+  df
+}
+
+# ---- top-level dispatcher for a single XML file ----------------------
+
+parse_bwq_xml <- function(file) {
+  out <- tryCatch({
+    doc <- read_xml(file)
+    doc_type <- detect_bwq_xml_type(doc)
+
+    if (doc_type == "monitoring") {
+      parse_bwq_monitoring_xml(file)
+    } else if (doc_type == "identified") {
+      parse_bwq_identified_xml(file)
+    } else {
+      # Unknown / unsupported XML; record that we saw it
+      tibble(
+        file = file,
+        doc_type = "unknown"
+      )
+    }
+  },
+  error = function(e) {
+    # On any parsing error, return a record noting failure
+    tibble(
+      file = file,
+      doc_type = "error",
+      error_msg = conditionMessage(e)
+    )
+  })
+
+  out
+}
+
+library(stringr)
+library(purrr)
+
+coord_to_dd <- function(x, type = c("lon", "lat")) {
+  type <- match.arg(type)
+  clean <- x |>
+    str_replace_all(",", ".") |>
+    str_replace_all("[^0-9NnSsEeWw+\\-\\. ]", " ") |>
+    str_squish()
+  dir <- str_extract(clean, "[NnSsEeWw]")
+  sign_mult <- ifelse(dir %in% c("S", "s", "W", "w"), -1, 1)
+  nums_chr <- str_extract_all(clean, "[0-9]+(?:\\.[0-9]+)?")
+  dd <- map_dbl(nums_chr, function(v) {
+    if (length(v) == 0) return(NA_real_)
+    v <- as.numeric(v)
+    if (length(v) == 1) {
+      return(v[1])
+    } else if (length(v) == 3) {
+      d <- v[1]; m <- v[2]; s <- v[3]
+      return(d + m / 60 + s / 3600)
+    } else if (length(v) == 2) {
+      d1 <- v[1]
+      d0 <- floor(d1)
+      frac <- d1 - d0
+      m <- frac * 100
+      s <- v[2]
+      return(d0 + (m + s / 60) / 60)
+    } else {
+      return(NA_real_)
+    }
+  })
+
+  if(any(is.na(dd))){
+    warning('bogus format(s): ', paste(x[is.na(dd)], collapse = ', '))
+  }
+
+  sign_mult * dd
 }

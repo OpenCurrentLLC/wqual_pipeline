@@ -1,6 +1,7 @@
 library(dplyr)
 library(readr)
 library(feather)
+library(tidyr)
 
 paths <- read.csv('cfg/paths.csv')
 rawdir <- file.path(filter(paths, name == 'rawdir')$path, 'nmmp_south_africa')
@@ -32,21 +33,23 @@ d <- d %>%
     pivot_longer(all_of(c('Escherichia coli', 'Fecal Coliform')),
                  names_to = 'var',
                  values_to = 'val') %>%
-    arrange(date_time, mon_feature_id) %>%
+    filter(! is.na(val)) %>%
+    mutate(site_id = as.character(mon_feature_id)) %>%
+    arrange(date_time, site_id) %>%
     mutate(date = as.Date(date_time),
            time_local = substr(date_time, 12, 19),
            state = 'South Africa',
            unit = 'CFU/100mL',
            orig_unit = 'CFU/100mL',
            org = 'NMMP',
-           method = NA,
-           censor_side = NA,
+           method = NA_character_,
+           censor_side = NA_character_,
            source = 'NMMP') %>%
-    select(date, time_local, var, val, site_id = mon_feature_id, lat, lon, state,
+    select(date, time_local, var, val, site_id, lat, lon, state,
            loc_type, unit,
            orig_unit, org, method, censor_side, source)
 
-write_feather(d, file.path(mungedir, 'nmmp_harmonized.feather'))
+write_feather(d, file.path(mungedir, 'nmmp_munged.feather'))
 
 # library(ggplot2)
 # d %>%

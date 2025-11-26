@@ -79,13 +79,25 @@ X		canada
 X	filter bad data
 X	verify that time is in UTC (unknown, but assume local)
 X	lat/long in wgs 84? (yes)
-add tz_local column to gemstat?
-	naw, in local. convert wqp to local (i.e. comment the conversion step)
-probably need to filter some loc_types from wqp. atmosphere??
-add "unit" column
-standardize methods to "estimation" and "calorimetry" for wqp?
-
-rerun wqp once more (or convert datetimes back to local)
+0	add tz_local column to gemstat?
+X		naw, in local. convert wqp to local (i.e. comment the conversion step)
+X	add "unit" column
+0	standardize methods to "estimation" and "calorimetry" for wqp?
+x	harmonize/filter loc_type
+x		ground
+x		pan
+x		eye
+x		well
+x		channel
+x		storm
+X	rerun wqp once more (or convert datetimes back to local)
+probs want enterococci too
+	and whatever that one indicator for marine waters is
+eionet
+	might be losing some DMS latlongs in the gml files
+	rerun xml location file parsing to grab BWaterCat. might be able to just grab that one section from each xml
+		and avoid a lot of parsing. at least ignore all the observations files
+X		at the end, filter decdeg oob
 
 brazil ANA Hidroweb: http://hidroweb.ana.gov.br
 colombia: Red Nacional de Monitoreo de Calidad de Agua
