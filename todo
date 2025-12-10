@@ -104,3 +104,19 @@ colombia: Red Nacional de Monitoreo de Calidad de Agua
 APMP Water Quality Database (Asia-Pacific Metrology Programme)
 India’s CPCB (Central Pollution Control Board)
 China’s Ministry of Ecology & Environment (not usually public)
+
+
+-----------20251209
+implement test for if visible. (if water is wide enough)
+check hydroatlas: land use etc
+at a given site, get watershed
+	get rainfall, camels stuff
+	discharge
+report:
+	raw sensor model
+	with Q and P added
+if we find we can't get Q everywhere,
+	try binning Q into quantiles at a place like seine
+	see how it improves performance relative to real Q
+	if no difference, we can be more confident in estimated Q from SWOT, etc.
+

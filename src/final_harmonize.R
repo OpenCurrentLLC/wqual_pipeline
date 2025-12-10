@@ -46,13 +46,22 @@ d <- d %>%
     drop_na(lat, lon, date, var) %>%
     as.data.table()
 
-d <- d[, .(val = mean(val, na.rm = TRUE)),
+dd <- d[, .(val = mean(val, na.rm = TRUE)),
     by = .(var, date, site_id, lat, lon,
-       time_local, site_id, state, loc_type, unit, orig_unit, org, method,
+       time_local, state, loc_type, unit, orig_unit, org, method,
        censor_side, source, USGSpcode)] %>%
     as_tibble() %>%
     filter(! (is.na(val) & is.na(censor_side)))
 
-write_feather(d, file.path(harmonizedir, 'harmonized.feather'))
+dd <- dd[, names(d)]
+
+write_feather(dd, file.path(harmonizedir, 'harmonized.feather'))
 write_feather(d_annual, file.path(harmonizedir, 'harmonized_annual.feather'))
 
+# d2 = filter(dd, source == 'GEMStat', var == 'Escherichia coli')
+# zz = readr::read_csv2('~/Downloads/gf/Indicator_Organism.csv')
+# zz = zz %>% filter(Parameter.Code == 'ECOLI') %>%
+#     select(site_id = GEMS.Station.Number, date = Sample.Date)
+#
+# anti_join(d2, zz, by = c('site_id', 'date'))
+# anti_join(zz, d2, by = c('site_id', 'date'))
