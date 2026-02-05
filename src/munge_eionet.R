@@ -7,6 +7,7 @@ library(lubridate)
 library(stringr)
 library(tidyr)
 
+stop('need to rerun retrieval and collect BWaterCat; also look for DMS in GML files')
 
 # setup ####
 
@@ -32,8 +33,8 @@ mon_keys_seen <- character(0) #populated with keys encountered in monitoring fil
 id_keys_seen <- character(0) #populated with keys encountered in site ID files
 
 results_list <- purrr::map(xml_files, parse_bwq_xml)
-# results_list2 <- purrr::map(xml_files[sample(seq_along(xml_files), 10)], parse_bwq_xml)
-# parse_bwq_xml(xml_files[1058])
+saveRDS(results_list, 'data/munged/eionet/results_list.rds')
+
 setdiff(mon_keys_seen, mon_keys_known) %>% #not so relevant now that we have synonym lists
     write_lines('data/recon/eionet/mon_keys_encountered.txt')
 setdiff(id_keys_seen, id_keys_known) %>% #not so relevant now that we have synonym lists
@@ -76,7 +77,7 @@ basename(err$file) %>% unique
 
 gml_files <- str_subset(ff, regex("\\.gml$", ignore_case = TRUE))
 gml_list <- purrr::map(gml_files, parse_gml)
-saveRDS(gml_list, 'data/munged/eionet/gml_list_1000-3000.rds')
+saveRDS(gml_list, 'data/munged/eionet/gml_list.rds')
 
 siteg <- bind_rows(gml_list)
 
@@ -87,8 +88,6 @@ siteg <- bind_rows(gml_list)
 
 
 # process location data ####
-
-stop('need to rerun retrieval and collect BWaterCat; also look for DMS in GML files')
 
 # lon_formats <- sited %>%
 #     mutate(lon_lengths = nchar(sited$Longitude_BW)) %>%
@@ -110,7 +109,7 @@ site_deets1 <- sited %>%
     select(BWID, lat, lon, loc_type)
 
 site_deets2 <- siteg %>%
-    mutate(loc_type = case_match(specialised_type,
+    mutate(loc_type = case_match(specialized_type,
                                  'coastalBathingWater' ~ 'marine',
                                  'lakeBathingWater' ~ 'lake',
                                  'riverBathingWater' ~ 'river',
@@ -149,7 +148,8 @@ if(any(dl_IE_up)) stop('address new case')
 if(any(dl_EC_up)) stop('address new case')
 if(any(dl_IE_amb)) stop('address new case')
 if(any(dl_EC_amb)) stop('address new case')
-if(any(dl_remarks %in% c('between', 'left'))) stop('address new case')
+if(any(dl_remarks %in% c('left'))) stop('address new case')
+if(any(dl_remarks == 'between')) warning('dropping "between"s')
 
 dl_IE_up[dl_remarks == 'right' & grepl('ConcIE|ntero', d$Remarks)] <- TRUE
 dl_EC_up[dl_remarks == 'right' & grepl('ConcEC|coli', d$Remarks)] <- TRUE
@@ -166,8 +166,10 @@ out <- d %>%
     mutate(dl_EC_up = dl_EC_up,
            dl_EC_lo = dl_EC_lo,
            dl_IE_up = dl_IE_up,
-           dl_IE_lo = dl_IE_lo) %>%
-    filter(nchar(SampleDate) != 0) %>%
+           dl_IE_lo = dl_IE_lo,
+           dl_remarks = dl_remarks) %>%
+    filter(nchar(SampleDate) != 0,
+           dl_remarks != 'between') %>%
     mutate(date = as.Date(parse_date_time(SampleDate, orders = c("dmy", "ymd")))) %>%
     filter(! is.na(date)) %>%
     mutate(state = str_to_title(str_extract(file, paste0(!!rawdir, '/([^/]+)'), group = 1))) %>%
