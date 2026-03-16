@@ -907,6 +907,20 @@ download_all_files <- function(files_df, envelopes_df, base_dir = DOWNLOAD_DIR) 
 
 ## ------------- STEP 5: EXTRACT -------------------------------
 
+# Extract EPSG code from an srsName string.
+# Handles patterns like:
+#   "urn:ogc:def:crs:EPSG::2154"
+#   "http://www.opengis.net/def/crs/EPSG/0/4258"
+#   "EPSG:4326"
+extract_epsg <- function(srs) {
+  if (is.na(srs) || srs == "") return(NA_integer_)
+  # urn:ogc:def:crs:EPSG::NNNNN  or  urn:ogc:def:crs:EPSG:X:NNNNN
+  m <- str_match(srs, "EPSG[:/]+(?:\\d+[:/]+)?(\\d{4,6})")
+  code <- m[, 2]
+  if (!is.na(code)) return(as.integer(code))
+  NA_integer_
+}
+
 parse_gml <- function(f){
 
   gml <- read_xml(f)
@@ -914,20 +928,49 @@ parse_gml <- function(f){
   # Find all ProtectedAreaPoint features
   features <- xml_find_all(gml, "//*[local-name()='ProtectedAreaPoint']")
 
-  out <- map_df(features, function(f) {
-    # ID-ish fields (you can pick your favorite)
-    local_id   <- xml_text(xml_find_first(f, ".//*[local-name()='inspireIdLocalId']"))
-    thematic   <- xml_text(xml_find_first(f, ".//*[local-name()='thematicIdIdentifier']"))
-    name_text  <- xml_text(xml_find_first(f, ".//*[local-name()='nameText']"))
-    zone_type  <- xml_text(xml_find_first(f, ".//*[local-name()='zoneType']"))
-    spec_type  <- xml_text(xml_find_first(f, ".//*[local-name()='specialisedZoneType']"))
-    bwcat      <- get_text_local(f, BWCAT_KEYS)
+  # --- Detect CRS from the first srsName attribute in the file ---
+  srs_node <- xml_find_first(gml, "//*[@srsName]")
+  file_srs <- if (!inherits(srs_node, "xml_missing")) xml_attr(srs_node, "srsName") else NA_character_
+  file_epsg <- extract_epsg(file_srs)
+
+  # Determine whether we need to reproject.
+  # EPSG 4326 (WGS84) and 4258 (ETRS89) are geographic and essentially
+  # identical for our purposes — no transform needed.
+  needs_transform <- !is.na(file_epsg) && !(file_epsg %in% c(4326L, 4258L))
+
+  out <- map_df(features, function(feat) {
+    local_id   <- xml_text(xml_find_first(feat, ".//*[local-name()='inspireIdLocalId']"))
+    thematic   <- xml_text(xml_find_first(feat, ".//*[local-name()='thematicIdIdentifier']"))
+    name_text  <- xml_text(xml_find_first(feat, ".//*[local-name()='nameText']"))
+    zone_type  <- xml_text(xml_find_first(feat, ".//*[local-name()='zoneType']"))
+    spec_type  <- xml_text(xml_find_first(feat, ".//*[local-name()='specialisedZoneType']"))
+    bwcat      <- get_text_local(feat, BWCAT_KEYS)
 
     # Geometry: use the point inside MultiPoint
-    pos <- xml_text(xml_find_first(f, ".//*[local-name()='MultiPoint']//*[local-name()='pos']"))
+    pos_node <- xml_find_first(feat, ".//*[local-name()='MultiPoint']//*[local-name()='pos']")
+    pos <- xml_text(pos_node)
     coords <- as.numeric(str_split(str_squish(pos), "\\s+", simplify = TRUE))
-    lat <- coords[1]
-    lon <- coords[2]
+
+    # Per-feature srsName can override the file-level one
+    geom_srs_node <- xml_find_first(feat, ".//*[local-name()='MultiPoint']//*[@srsName]")
+    if (!inherits(geom_srs_node, "xml_missing")) {
+      feat_srs <- xml_attr(geom_srs_node, "srsName")
+      feat_epsg <- extract_epsg(feat_srs)
+    } else {
+      feat_epsg <- file_epsg
+    }
+
+    # GML geographic CRS axis order is lat, lon (northing, easting).
+    # Projected CRS (e.g. Lambert-93 EPSG:2154) axis order is easting, northing.
+    if (!is.na(feat_epsg) && !(feat_epsg %in% c(4326L, 4258L))) {
+      # Projected: coords are (easting, northing) = (x, y)
+      raw_x <- coords[1]
+      raw_y <- coords[2]
+    } else {
+      # Geographic GML: coords are (lat, lon)
+      raw_x <- coords[2]  # lon
+      raw_y <- coords[1]  # lat
+    }
 
     tibble(
       inspire_local_id = local_id,
@@ -936,10 +979,47 @@ parse_gml <- function(f){
       zone_type        = zone_type,
       specialized_type = spec_type,
       BWCat            = bwcat,
-      lat              = lat,
-      lon              = lon
+      raw_x            = raw_x,
+      raw_y            = raw_y,
+      epsg             = feat_epsg %||% NA_integer_
     )
   })
+
+  # --- Batch reproject any rows that need it ---
+  if (nrow(out) > 0) {
+    out_geo <- out %>% filter(is.na(epsg) | epsg %in% c(4326L, 4258L))
+    out_proj <- out %>% filter(!is.na(epsg) & !(epsg %in% c(4326L, 4258L)))
+
+    if (nrow(out_geo) > 0) {
+      out_geo <- out_geo %>%
+        mutate(lat = raw_y, lon = raw_x)
+    }
+
+    if (nrow(out_proj) > 0) {
+      # Group by EPSG so we can batch-transform each CRS
+      out_proj <- out_proj %>%
+        group_by(epsg) %>%
+        group_modify(function(grp, key) {
+          pts <- sf::st_as_sf(grp,
+                              coords = c("raw_x", "raw_y"),
+                              crs = key$epsg,
+                              remove = FALSE)
+          pts_wgs <- sf::st_transform(pts, 4326)
+          crds <- sf::st_coordinates(pts_wgs)
+          grp$lon <- crds[, 1]
+          grp$lat <- crds[, 2]
+          grp
+        }) %>%
+        ungroup()
+    }
+
+    out <- bind_rows(out_geo, out_proj) %>%
+      select(-raw_x, -raw_y, -epsg)
+  } else {
+    out$lat <- numeric(0)
+    out$lon <- numeric(0)
+    out <- out %>% select(-raw_x, -raw_y, -epsg)
+  }
 
   out
 }
