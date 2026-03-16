@@ -7,8 +7,6 @@ library(lubridate)
 library(stringr)
 library(tidyr)
 
-stop('need to rerun retrieval and collect BWaterCat; also look for DMS in GML files')
-
 # setup ####
 
 source('src/helpers.R')
@@ -106,7 +104,7 @@ site_deets1 <- sited %>%
     mutate(lat = coord_to_dd(Latitude_BW, type = 'lat'),
            lon = coord_to_dd(Latitude_BW, type = 'lon')) %>%
     mutate(loc_type = NA_character_) %>% ###### retrieve this
-    select(BWID, lat, lon, loc_type)
+    select(BWID, lat, lon, loc_type, BWCat)
 
 site_deets2 <- siteg %>%
     mutate(loc_type = case_match(specialized_type,
@@ -114,7 +112,7 @@ site_deets2 <- siteg %>%
                                  'lakeBathingWater' ~ 'lake',
                                  'riverBathingWater' ~ 'river',
                                  'transitionalBathingWater' ~ 'estuary')) %>%
-    select(BWID = inspire_local_id, loc_type, lat, lon)
+    select(BWID = inspire_local_id, loc_type, lat, lon, BWCat)
 
 site_deets <- bind_rows(site_deets1, site_deets2) %>%
     filter(! is.na(lat),
@@ -125,7 +123,8 @@ site_deets <- bind_rows(site_deets1, site_deets2) %>%
     group_by(BWID) %>%
     arrange(nchar_lat = desc(nchar(lat))) %>%
     slice(1) %>%
-    ungroup()
+    ungroup() %>%
+    mutate(BWCat = na_if(BWCat, ""))
 
 
 # handle comments and detection limits ####
@@ -202,7 +201,7 @@ out <- d %>%
            org = 'EU',
            source = 'Eionet') %>%
     select(date, time_local, var, val, site_id = BWID, lat, lon, state, loc_type,
-           unit, orig_unit, org, method, censor_side = censorside, source) %>%
+           BWCat, unit, orig_unit, org, method, censor_side = censorside, source) %>%
     distinct()
 
 write_feather(out, file.path(mungedir, 'eionet.feather'))

@@ -921,6 +921,7 @@ parse_gml <- function(f){
     name_text  <- xml_text(xml_find_first(f, ".//*[local-name()='nameText']"))
     zone_type  <- xml_text(xml_find_first(f, ".//*[local-name()='zoneType']"))
     spec_type  <- xml_text(xml_find_first(f, ".//*[local-name()='specialisedZoneType']"))
+    bwcat      <- get_text_local(f, BWCAT_KEYS)
 
     # Geometry: use the point inside MultiPoint
     pos <- xml_text(xml_find_first(f, ".//*[local-name()='MultiPoint']//*[local-name()='pos']"))
@@ -934,6 +935,7 @@ parse_gml <- function(f){
       name             = name_text,
       zone_type        = zone_type,
       specialized_type = spec_type,
+      BWCat            = bwcat,
       lat              = lat,
       lon              = lon
     )
@@ -1131,7 +1133,11 @@ NWUNITNAME_KEYS <- c("NWUnitName")
 
 BWTYPE_KEYS <- c("BWType", "BWaterType")
 BWYEAR_KEYS <- c("Year_BW", "BathingWaterYear", "SeasonYear")
-BWCAT_KEYS <- c("BWaterCat", "BathingWaterCategory", "Category")
+BWCAT_KEYS <- c(
+  "BWaterCat", "BWCat", "bwcat",
+  "BathingWaterCategory", "bathingWaterCategory",
+  "BWCategory", "Category"
+)
 CLOSED_KEYS <- c("Closed", "Closure", "BWClosed", "IsClosed")
 CHANGE_KEYS <- c("Change", "Changes")
 SPECGEOCON_KEYS <- c("SpecGeoCon", "SpecialGeographicalConditions")
@@ -1263,7 +1269,8 @@ parse_bwq_identified_xml <- function(file) {
       WBID = character(0),
       NWUnitID = character(0),
       BWKey = character(0),
-      Year_BW = character(0)
+      Year_BW = character(0),
+      BWCat = character(0)
     ))
   }
 
@@ -1297,6 +1304,7 @@ parse_bwq_identified_xml <- function(file) {
     bwkey <- get_text_local(row, BWKEY_KEYS)
     # yearbw <- get_text_local(row, "Year_BW")
     yearbw <- get_text_local(row, BWYEAR_KEYS)
+    bwcat  <- get_text_local(row, BWCAT_KEYS)
 
     tibble(
       BWID = bwid,
@@ -1312,7 +1320,8 @@ parse_bwq_identified_xml <- function(file) {
       WBID = wbid,
       NWUnitID = unitid,
       BWKey = bwkey,
-      Year_BW = yearbw
+      Year_BW = yearbw,
+      BWCat = bwcat
     )
   })
 
