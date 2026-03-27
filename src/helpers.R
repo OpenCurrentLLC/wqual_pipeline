@@ -912,12 +912,26 @@ download_all_files <- function(files_df, envelopes_df, base_dir = DOWNLOAD_DIR) 
 #   "urn:ogc:def:crs:EPSG::2154"
 #   "http://www.opengis.net/def/crs/EPSG/0/4258"
 #   "EPSG:4326"
+# Common CRS string aliases / typos -> EPSG code
+CRS_ALIASES <- c(
+  "wgs84"    = 4326L, "wgs 84"   = 4326L, "wgs-84"   = 4326L,
+  "etrs89"   = 4258L, "etrs-89"  = 4258L, "etrs 89"  = 4258L,
+  "etsr89"   = 4258L,   # common typo (transposed S/R)
+  "etrs90"   = 4258L,   # typo
+  "etrs100"  = 4258L,   # typo
+  "etrs-laea" = 3035L,
+  "laea"     = 3035L
+)
+
 extract_epsg <- function(srs) {
   if (is.na(srs) || srs == "") return(NA_integer_)
   # urn:ogc:def:crs:EPSG::NNNNN  or  urn:ogc:def:crs:EPSG:X:NNNNN
   m <- str_match(srs, "EPSG[:/]+(?:\\d+[:/]+)?(\\d{4,6})")
   code <- m[, 2]
   if (!is.na(code)) return(as.integer(code))
+  # Try alias lookup (case-insensitive)
+  key <- tolower(trimws(srs))
+  if (key %in% names(CRS_ALIASES)) return(CRS_ALIASES[[key]])
   NA_integer_
 }
 
@@ -946,9 +960,24 @@ parse_gml <- function(f){
     spec_type  <- xml_text(xml_find_first(feat, ".//*[local-name()='specialisedZoneType']"))
     bwcat      <- get_text_local(feat, BWCAT_KEYS)
 
-    # Geometry: use the point inside MultiPoint
+    # Geometry: try several GML encoding patterns
     pos_node <- xml_find_first(feat, ".//*[local-name()='MultiPoint']//*[local-name()='pos']")
+    if (inherits(pos_node, "xml_missing")) {
+      # Try <gml:posList> (some files use this instead)
+      pos_node <- xml_find_first(feat, ".//*[local-name()='MultiPoint']//*[local-name()='posList']")
+    }
+    if (inherits(pos_node, "xml_missing")) {
+      # Try <gml:coordinates> (older GML 2 style)
+      pos_node <- xml_find_first(feat, ".//*[local-name()='MultiPoint']//*[local-name()='coordinates']")
+    }
+    if (inherits(pos_node, "xml_missing")) {
+      # Try bare <gml:pos> or <gml:Point> anywhere under the feature
+      pos_node <- xml_find_first(feat, ".//*[local-name()='Point']//*[local-name()='pos']")
+    }
+
     pos <- xml_text(pos_node)
+    # Handle comma-separated coords (GML 2 <coordinates> uses comma)
+    pos <- str_replace_all(pos, ",", " ")
     coords <- as.numeric(str_split(str_squish(pos), "\\s+", simplify = TRUE))
 
     # Per-feature srsName can override the file-level one
@@ -1235,11 +1264,14 @@ detect_bwq_xml_type <- function(doc) {
   keys  <- unique(xml2::xml_name(nodes))
 
   if(has_conc){
-    mon_keys_seen <<- union(mon_keys_seen, keys)
+    if (exists("mon_keys_seen", envir = .GlobalEnv))
+      mon_keys_seen <<- union(mon_keys_seen, keys)
   } else if(has_coords){
-    id_keys_seen <<- union(id_keys_seen, keys)
+    if (exists("id_keys_seen", envir = .GlobalEnv))
+      id_keys_seen <<- union(id_keys_seen, keys)
   } else {
-    unk_keys_seen <<- union(unk_keys_seen, keys)
+    if (exists("unk_keys_seen", envir = .GlobalEnv))
+      unk_keys_seen <<- union(unk_keys_seen, keys)
   }
 
   case_when(
@@ -1348,7 +1380,7 @@ parse_bwq_identified_xml <- function(file) {
       RBDSUID = character(0),
       WBID = character(0),
       NWUnitID = character(0),
-      BWKey = character(0),
+      BWKEY = character(0),
       Year_BW = character(0),
       BWCat = character(0)
     ))
@@ -1390,7 +1422,6 @@ parse_bwq_identified_xml <- function(file) {
       BWID = bwid,
       BWName = bwname,
       ShortBWName = bwshort,
-      # ShortName = short,
       GroupID = gid,
       Longitude_BW = lon,
       Latitude_BW = lat,
@@ -1399,7 +1430,7 @@ parse_bwq_identified_xml <- function(file) {
       RBDSUID = rbdsuid,
       WBID = wbid,
       NWUnitID = unitid,
-      BWKey = bwkey,
+      BWKEY = bwkey,
       Year_BW = yearbw,
       BWCat = bwcat
     )
@@ -1420,22 +1451,47 @@ parse_bwq_identified_xml <- function(file) {
 parse_bwq_xml <- function(file) {
   out <- tryCatch({
     doc <- read_xml(file)
-    doc_type <- detect_bwq_xml_type(doc)
 
-    if (doc_type == "monitoring") {
+    # Collect element names for diagnostics
+    nodes <- xml2::xml_find_all(doc, ".//*")
+    keys  <- unique(xml2::xml_name(nodes))
+
+    has_conc   <- has_any_local(doc, MONITORING_CONC_KEYS)
+    has_coords <- has_any_local(doc, COORD_KEYS)
+
+    doc_type <- case_when(
+      has_conc   ~ "monitoring",
+      has_coords ~ "identified",
+      TRUE       ~ "unknown"
+    )
+
+    # Store keys by type as attribute (works across parallel workers)
+    key_type <- if (has_conc) "mon" else if (has_coords) "id" else "unk"
+
+    # Also do the global assignment if running in main session
+    if (has_conc && exists("mon_keys_seen", envir = .GlobalEnv)) {
+      mon_keys_seen <<- union(mon_keys_seen, keys)
+    } else if (has_coords && exists("id_keys_seen", envir = .GlobalEnv)) {
+      id_keys_seen <<- union(id_keys_seen, keys)
+    } else if (!has_conc && !has_coords && exists("unk_keys_seen", envir = .GlobalEnv)) {
+      unk_keys_seen <<- union(unk_keys_seen, keys)
+    }
+
+    result <- if (doc_type == "monitoring") {
       parse_bwq_monitoring_xml(file)
     } else if (doc_type == "identified") {
       parse_bwq_identified_xml(file)
     } else {
-      # Unknown / unsupported XML; record that we saw it
       tibble(
         file = file,
         doc_type = "unknown"
       )
     }
+
+    attr(result, "xml_keys") <- list(type = key_type, keys = keys)
+    result
   },
   error = function(e) {
-    # On any parsing error, return a record noting failure
     tibble(
       file = file,
       doc_type = "error",
@@ -1449,37 +1505,302 @@ parse_bwq_xml <- function(file) {
 library(stringr)
 library(purrr)
 
+# --- European country bounding boxes for sanity checks ---
+# Approximate lon ranges (min, max) for 2-letter ISO country codes.
+# Used to detect mirror-flipped longitudes (positive when should be negative).
+# Only countries with territory west of the prime meridian need explicit entries;
+# all others default to (lon >= 0).
+EUROPE_COUNTRY_LON <- tribble(
+  ~cc, ~lon_min, ~lon_max,
+  "ES", -18.2,   4.4,   # Spain (incl. Canaries)
+  "PT", -31.3,  -6.2,   # Portugal (incl. Azores)
+  "GB",  -8.7,   1.8,   # United Kingdom
+  "IE", -10.5,  -5.3,   # Ireland
+  "FR",  -5.2,   9.6,   # France (mainland; overseas handled separately)
+  "IS", -24.5, -13.5,   # Iceland
+  "NL",   3.3,   7.2,   # Netherlands
+  "BE",   2.5,   6.4,   # Belgium
+  "NO",   4.5,  31.2,   # Norway
+  "DK",   8.1,  15.2,   # Denmark
+  "SE",  11.1,  24.2,   # Sweden
+  "DE",   5.9,  15.0,   # Germany
+  "LU",   5.7,   6.5,   # Luxembourg
+  "IT",   6.6,  18.5,   # Italy
+  "GR",  19.4,  29.7,   # Greece
+  "HR",  13.5,  19.5,   # Croatia
+  "ME",  18.4,  20.4,   # Montenegro
+  "AL",  19.3,  21.1,   # Albania
+  "SI",  13.4,  16.6,   # Slovenia
+  "FI",  20.6,  31.6,   # Finland
+  "EE",  21.8,  28.2,   # Estonia
+  "LV",  20.9,  28.2,   # Latvia
+  "LT",  20.9,  26.8,   # Lithuania
+  "PL",  14.1,  24.2,   # Poland
+  "CZ",  12.1,  18.9,   # Czech Republic
+  "SK",  16.8,  22.6,   # Slovakia
+  "HU",  16.1,  22.9,   # Hungary
+  "RO",  20.3,  29.7,   # Romania
+  "BG",  22.4,  28.6,   # Bulgaria
+  "AT",   9.5,  17.2,   # Austria
+  "CH",   5.9,  10.5,   # Switzerland
+  "CY",  32.3,  34.6,   # Cyprus
+  "MT",  14.2,  14.6,   # Malta
+  "TR",  26.0,  44.8,   # Turkey (European + Asian)
+)
+
+#' Fix longitude sign for European bathing-water sites.
+#'
+#' Many Eionet XML files omit the "W" direction indicator, so western-European
+#' longitudes are parsed as positive.  This function uses the 2-letter country
+#' code (extracted from the BWID) plus optional raw coordinate strings to detect
+#' and negate longitudes that are on the wrong side of the prime meridian.
+#'
+#' Strategy (applied in order):
+#'
+#' 1. **Raw-string direction**: if `lon_raw_str` is supplied and contains a
+#'    leading "W" but `lon` is positive, flip unconditionally.
+#'
+#' 2. **Entirely-western countries** (e.g. IE, PT, IS where lon_max < 0):
+#'    if `lon` is positive and `-lon` falls within the country bbox, flip.
+#'
+#' 3. **Straddling countries** (e.g. GB, FR, ES where lon_min < 0 < lon_max):
+#'    if `lon` is positive and either (a) `lon > lon_max` (clearly out of range)
+#'    or (b) the country's western extent is much larger than its eastern extent
+#'    (i.e. `|lon_min| > lon_max`), and `-lon` falls within range, flip.
+#'    This catches the UK (lon_max=1.8) where a value of 1.2° is ambiguous but
+#'    statistically almost certainly should be negative.
+#'
+#' @param lon numeric vector of longitudes (decimal degrees, already parsed)
+#' @param bwid character vector of BWIDs (first 2 chars = country code)
+#' @param lon_raw_str optional character vector of raw longitude strings from XML
+#'   (used to detect "W" prefix that coord_to_dd already applied — if the sign
+#'   was already applied, lon will be negative and this is a no-op)
+#' @return numeric vector with corrected longitudes
+fix_longitude_sign <- function(lon, bwid, lon_raw_str = NULL) {
+  cc <- toupper(substr(bwid, 1, 2))
+  lookup <- EUROPE_COUNTRY_LON
+
+  # Pre-detect "W" prefix in raw strings (case-insensitive)
+  has_west <- if (!is.null(lon_raw_str)) {
+    grepl("^\\s*W\\b", lon_raw_str, ignore.case = TRUE)
+  } else {
+    rep(FALSE, length(lon))
+  }
+
+  for (i in seq_along(lon)) {
+    if (is.na(lon[i]) || is.na(cc[i])) next
+
+    # Strategy 1: raw string says "W" but parsed value is positive
+    if (has_west[i] && lon[i] > 0) {
+      lon[i] <- -lon[i]
+      next
+    }
+
+    row <- lookup[lookup$cc == cc[i], ]
+    if (nrow(row) == 0) next
+
+    lo <- row$lon_min[1]
+    hi <- row$lon_max[1]
+
+    # Only act if lon is positive and the country has negative territory
+    if (lon[i] > 0 && lo < 0) {
+      neg <- -lon[i]
+
+      # Strategy 2: country is entirely west of meridian
+      if (hi <= 0 && neg >= lo && neg <= hi) {
+        lon[i] <- neg
+        next
+      }
+
+      # Strategy 3: country straddles meridian
+      if (hi > 0 && neg >= lo && neg <= 0) {
+        # 3a: value clearly exceeds the eastern extent
+        if (lon[i] > hi) {
+          lon[i] <- neg
+          next
+        }
+        # 3b: country is predominantly western (|lon_min| > 2 * lon_max)
+        #     so a positive value is much more likely to be a missing negative
+        #     Examples: GB (lon_min=-8.7, lon_max=1.8), IE, FR
+        if (abs(lo) > 2 * hi) {
+          lon[i] <- neg
+          next
+        }
+      }
+    }
+  }
+  lon
+}
+
+#' Detect rows where coordinates are clearly projected (large absolute values)
+#' despite having a geographic or missing CRS, and attempt rescue by guessing
+#' the most likely projected CRS from the country code.
+#'
+#' Common cases:
+#'   - Montenegro reporting UTM zone 34N (EPSG:32634) or ETRS-LAEA (EPSG:3035)
+#'   - Other countries occasionally reporting in national grids
+#'
+#' @param df data.frame with columns: lon, lat, BWID, epsg_raw
+#' @return df with lon/lat corrected for rescued rows, plus a `coord_rescued`
+#'         logical column
+rescue_projected_coords <- function(df) {
+  # Default guess CRS per country for rows that look projected
+  # (values in hundreds of thousands / millions)
+  COUNTRY_PROJ_GUESS <- c(
+    "ME" = 32634L,  # Montenegro -> UTM 34N
+    "RS" = 32634L,  # Serbia -> UTM 34N
+    "AL" = 32634L,  # Albania -> UTM 34N
+    "MK" = 32634L,  # North Macedonia -> UTM 34N
+    "BA" = 32633L,  # Bosnia -> UTM 33N
+    "HR" = 32633L,  # Croatia -> UTM 33N
+    "SI" = 32633L   # Slovenia -> UTM 33N
+  )
+
+  df$coord_rescued <- FALSE
+
+  # Identify rows that look projected but have geographic/missing CRS
+  is_geo <- is.na(df$epsg_raw) | df$epsg_raw %in% c(4326L, 4258L)
+  looks_proj <- !is.na(df$lat) & !is.na(df$lon) &
+                (abs(df$lat) > 90 | abs(df$lon) > 180)
+  rescue_mask <- is_geo & looks_proj
+
+  if (!any(rescue_mask)) return(df)
+
+  cc <- toupper(substr(df$BWID, 1, 2))
+
+  # Process each country that has a guess CRS
+  for (country_code in names(COUNTRY_PROJ_GUESS)) {
+    rows <- which(rescue_mask & cc == country_code)
+    if (length(rows) == 0) next
+
+    guess_epsg <- COUNTRY_PROJ_GUESS[[country_code]]
+    message("  Rescuing ", length(rows), " projected coords for ", country_code,
+            " using EPSG:", guess_epsg)
+
+    # For projected CRS, the convention is (easting=lon_raw, northing=lat_raw)
+    # But the values might be stored either way. Try both and pick the one
+    # that lands in a plausible range.
+    sub <- df[rows, ]
+
+    # Attempt 1: lon=easting, lat=northing (the way they're stored)
+    pts1 <- tryCatch({
+      p <- sf::st_as_sf(sub, coords = c("lon", "lat"), crs = guess_epsg, remove = FALSE)
+      p <- sf::st_transform(p, 4326)
+      sf::st_coordinates(p)
+    }, error = function(e) NULL)
+
+    # Attempt 2: swapped (lat=easting, lon=northing)
+    pts2 <- tryCatch({
+      p <- sf::st_as_sf(sub, coords = c("lat", "lon"), crs = guess_epsg, remove = FALSE)
+      p <- sf::st_transform(p, 4326)
+      sf::st_coordinates(p)
+    }, error = function(e) NULL)
+
+    # Pick the attempt where more points land in a reasonable European bbox
+    europe_check <- function(crds) {
+      if (is.null(crds)) return(0)
+      sum(crds[,1] >= -30 & crds[,1] <= 50 & crds[,2] >= 25 & crds[,2] <= 75,
+          na.rm = TRUE)
+    }
+
+    if (europe_check(pts1) >= europe_check(pts2) && !is.null(pts1)) {
+      df$lon[rows] <- pts1[, 1]
+      df$lat[rows] <- pts1[, 2]
+      df$coord_rescued[rows] <- TRUE
+    } else if (!is.null(pts2)) {
+      df$lon[rows] <- pts2[, 1]
+      df$lat[rows] <- pts2[, 2]
+      df$coord_rescued[rows] <- TRUE
+    } else {
+      warning("Could not rescue projected coords for ", country_code)
+    }
+  }
+
+  # Warn about remaining unrescued rows
+  still_bad <- rescue_mask & !df$coord_rescued
+  if (any(still_bad)) {
+    n_bad <- sum(still_bad)
+    bad_cc <- unique(cc[still_bad])
+    warning(n_bad, " rows still have projected-looking coords with no rescue CRS guess: ",
+            paste(bad_cc, collapse = ", "))
+  }
+
+  df
+}
+
+#' Parse coordinate strings to decimal degrees.
+#'
+#' Handles formats like:
+#'   "E 19.583366"          -> 1 token  (plain decimal)
+#'   "N 41.22.019"          -> 3 tokens (D.M.S with dot separators)
+#'   "E 019.50 456"         -> 2 tokens (D.frac + seconds-ish)
+#'   "E 019. 82 430 0"      -> 4 tokens (D M S trailing-zero)
+#'   "W 5.123"              -> negative (west)
+#'   "-5.123"               -> negative (literal sign)
+#'   "16.0612678480632"     -> plain decimal
+#'
+#' @param x character vector of coordinate strings
+#' @param type "lon" or "lat" (used only for warnings)
+#' @return numeric vector of decimal degrees
 coord_to_dd <- function(x, type = c("lon", "lat")) {
   type <- match.arg(type)
   clean <- x |>
     str_replace_all(",", ".") |>
     str_replace_all("[^0-9NnSsEeWw+\\-\\. ]", " ") |>
     str_squish()
+
+  # Extract direction letter (E/W/N/S) and explicit negative sign
   dir <- str_extract(clean, "[NnSsEeWw]")
-  sign_mult <- ifelse(dir %in% c("S", "s", "W", "w"), -1, 1)
+  has_neg <- str_detect(clean, "^\\s*-")
+  sign_mult <- case_when(
+    dir %in% c("S", "s", "W", "w") ~ -1,
+    has_neg ~ -1,
+    TRUE ~ 1
+  )
+
   nums_chr <- str_extract_all(clean, "[0-9]+(?:\\.[0-9]+)?")
   dd <- map_dbl(nums_chr, function(v) {
     if (length(v) == 0) return(NA_real_)
     v <- as.numeric(v)
     if (length(v) == 1) {
+      # Plain decimal degrees (e.g. "19.583366" or "16.0612678480632")
       return(v[1])
-    } else if (length(v) == 3) {
-      d <- v[1]; m <- v[2]; s <- v[3]
-      return(d + m / 60 + s / 3600)
     } else if (length(v) == 2) {
+      # Two tokens: could be "DD.frac SS" (old Eionet quirk)
       d1 <- v[1]
       d0 <- floor(d1)
       frac <- d1 - d0
       m <- frac * 100
       s <- v[2]
       return(d0 + (m + s / 60) / 60)
+    } else if (length(v) == 3) {
+      # Three tokens: D M S
+      d <- v[1]; m <- v[2]; s <- v[3]
+      return(d + m / 60 + s / 3600)
+    } else if (length(v) >= 4) {
+      # Four+ tokens: D M S plus trailing artifact(s) — treat as D M S
+      # e.g. "019. 82 430 0" -> 19° 82' 430" doesn't make sense as DMS.
+      # More likely: D MM.MMM split across tokens.
+      # Heuristic: if v[3] > 59, it's probably fractional minutes split:
+      #   D=v[1], M=v[2], decimal_frac_of_M = v[3]/1000, ignore rest
+      d <- v[1]; m <- v[2]
+      if (v[3] > 59) {
+        # v[3] is fractional part of minutes (e.g. 430 -> 0.430)
+        m_frac <- v[3] / 10^nchar(as.character(as.integer(v[3])))
+        return(d + (m + m_frac) / 60)
+      } else {
+        # Genuine D M S + trailing junk
+        s <- v[3]
+        return(d + m / 60 + s / 3600)
+      }
     } else {
       return(NA_real_)
     }
   })
 
-  if(any(is.na(dd))){
-    warning('bogus format(s): ', paste(x[is.na(dd)], collapse = ', '))
+  if (any(is.na(dd) & !is.na(x))) {
+    bad <- x[is.na(dd) & !is.na(x)]
+    warning('bogus format(s): ', paste(bad, collapse = ', '))
   }
 
   sign_mult * dd

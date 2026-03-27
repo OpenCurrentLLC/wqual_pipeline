@@ -48,12 +48,18 @@ d <- d %>%
 
 dd <- d[, .(val = mean(val, na.rm = TRUE)),
     by = .(var, date, site_id, lat, lon,
-       time_local, state, loc_type, unit, orig_unit, org, method,
+       time_local, state, loc_type, unit, orig_unit, org, method, BWCat,
        censor_side, source, USGSpcode)] %>%
     as_tibble() %>%
     filter(! (is.na(val) & is.na(censor_side)))
 
 dd <- dd[, names(d)]
+
+#visual check
+# locs <- dd %>%
+#     distinct(lat, lon) %>%
+#     sf::st_as_sf(coords = c('lon', 'lat'), crs = 4326)
+# mapview::mapview(locs)
 
 write_feather(dd, file.path(harmonizedir, 'harmonized.feather'))
 write_feather(d_annual, file.path(harmonizedir, 'harmonized_annual.feather'))
