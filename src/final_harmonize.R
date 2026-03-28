@@ -55,7 +55,7 @@ dd <- d[, .(val = mean(val, na.rm = TRUE)),
 
 dd <- dd[, names(d)]
 
-#visual check
+##visual check
 # locs <- dd %>%
 #     distinct(lat, lon) %>%
 #     sf::st_as_sf(coords = c('lon', 'lat'), crs = 4326)

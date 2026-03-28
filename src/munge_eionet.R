@@ -384,6 +384,11 @@ out <- d %>%
            BWCat, unit, orig_unit, org, method, censor_side = censorside, source) %>%
     distinct()
 
+# out0 <- read_feather(file.path(mungedir, 'eionet.feather'))
+# out1 <- out0 %>%
+#   filter(state != 'Spain') %>%
+#   bind_rows(out)
+# write_feather(out1, file.path(mungedir, 'eionet.feather'))
 write_feather(out, file.path(mungedir, 'eionet.feather'))
 
 # Shut down parallel workers
@@ -391,7 +396,7 @@ plan(sequential)
 message("Done. Output written to ", file.path(mungedir, 'eionet.feather'))
 
 ##visual check
-locs <- out %>%
+locs <- out1 %>%
   distinct(lat, lon) %>%
   st_as_sf(coords = c('lon', 'lat'), crs = 4326)
 locs1 <- site_deets1 %>%

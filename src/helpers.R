@@ -1622,7 +1622,10 @@ fix_longitude_sign <- function(lon, bwid, lon_raw_str = NULL) {
         # 3b: country is predominantly western (|lon_min| > 2 * lon_max)
         #     so a positive value is much more likely to be a missing negative
         #     Examples: GB (lon_min=-8.7, lon_max=1.8), IE, FR
-        if (abs(lo) > 2 * hi) {
+        #     Exception: Spain has significant territory east of the meridian
+        #     (Catalonia, Valencia, Balearics up to ~4.4°E), so for ES we only
+        #     flip via 3a (lon > lon_max), never via 3b.
+        if (abs(lo) > 2 * hi && cc[i] != "ES") {
           lon[i] <- neg
           next
         }
