@@ -55,6 +55,32 @@ dd <- d[, .(val = mean(val, na.rm = TRUE)),
 
 dd <- dd[, names(d)]
 
+# ---- Cross-source deduplication ----
+# The same observation may appear in multiple sources (e.g. a French river
+# sample reported to both Naïades/Hub'Eau and Eionet).  Site IDs differ
+# across portals, so we build a fuzzy dedup key from the fields that *must*
+# agree for a true duplicate: date + variable + rounded value + rounded
+# coordinates (~1 km tolerance).  When duplicates are found we keep the row
+# with the richest metadata (prefer non-NA loc_type, BWCat, method).
+
+dd <- dd %>%
+    mutate(dedup_key = paste(date, var,
+                             round(val, 1),
+                             round(lat, 2),
+                             round(lon, 2),
+                             sep = "|")) %>%
+    # Score: more non-NA metadata fields = higher score = preferred row
+    mutate(dedup_score = (!is.na(loc_type)) +
+                         (!is.na(BWCat)) +
+                         (!is.na(method)) +
+                         (!is.na(time_local)) +
+                         (!is.na(state))) %>%
+    arrange(dedup_key, desc(dedup_score)) %>%
+    distinct(dedup_key, .keep_all = TRUE) %>%
+    select(-dedup_key, -dedup_score)
+
+message("After cross-source dedup: ", nrow(dd), " rows.")
+
 ##visual check
 # locs <- dd %>%
 #     distinct(lat, lon) %>%

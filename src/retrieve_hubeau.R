@@ -11,17 +11,26 @@ rawdir <- file.path(filter(paths, name == 'rawdir')$path, 'hubeau')
 
 dir.create(rawdir, recursive = TRUE, showWarnings = FALSE)
 
-# Sandre parameter codes of interest:
-#   1338 = Escherichia coli
-#   1339 = Entérocoques intestinaux (Intestinal enterococci)
-#   1951 = Coliformes totaux (Total coliforms)
-#   1952 = Coliformes thermotolérants / fécaux (Fecal coliforms)
-param_codes <- c("1338", "1339", "1951", "1952")
+# Sandre parameter codes of interest
+# (looked up via https://www.sandre.eaufrance.fr/urn.php):
+#   1449 = Escherichia coli
+#   2251 = Escherichia coli (alternate enumeration)
+#   1447 = Coliformes totaux (Total coliforms)
+#   1448 = Coliformes thermotolérants (Fecal coliforms)
+#   6455 = Entérocoques intestinaux (Intestinal enterococci)
+#   5479 = Streptocoques fécaux (Fecal streptococci)
+# NOTE: 1149 and 1150 are METHOD codes (ISO 9308-1 / ISO 9308-2), not parameters.
+param_codes <- c("1449", "2251",
+                 "1447", "1448")
+                 # "6455",
+                 # "5479"
 param_labels <- c(
-    "1338" = "ecoli",
-    "1339" = "enterococci",
-    "1951" = "total_coliforms",
-    "1952" = "fecal_coliforms"
+    "1449" = "ecoli",
+    "2251" = "ecoli_alt",
+    "1447" = "total_coliforms",
+    "1448" = "fecal_coliforms"
+    # "6455" = "enterococci",
+    # "5479" = "fecal_streptococci"
 )
 
 # Hub'Eau API hard-caps at 20 000 rows per request.
@@ -122,6 +131,14 @@ for (code in param_codes) {
             next
         }
 
+        # Quick diagnostic: check if parameter code is actually in the response
+        if ("code_parametre" %in% names(res)) {
+            actual_codes <- unique(res$code_parametre)
+            if (!all(actual_codes %in% as.integer(code))) {
+                message("  WARNING: response contains parameter codes beyond ",
+                        code, ": ", paste(setdiff(actual_codes, as.integer(code)), collapse = ", "))
+            }
+        }
         message("  ", yr, ": ", nrow(res), " rows.")
         write_csv(res, yr_file)
     }
@@ -175,7 +192,8 @@ if (!file.exists(stn_file)) {
 
     dept_files <- list.files(stn_chunk_dir, pattern = "\\.csv$", full.names = TRUE)
     if (length(dept_files) > 0) {
-        stns <- purrr::map_dfr(dept_files, read_csv, show_col_types = FALSE)
+        stns <- purrr::map_dfr(dept_files, read_csv, show_col_types = FALSE,
+                                col_types = cols(.default = col_character()))
         stns <- distinct(stns)
         message("  Total: ", nrow(stns), " unique stations.")
         write_csv(stns, stn_file)

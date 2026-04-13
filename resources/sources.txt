@@ -1,0 +1,28 @@
+Actually Missing Sources (ranked by priority)
+
+  ┌───────────────────────────────┬───────────────┬───────────────────────┬─────────────────────┬───────────────────────────┐
+  │            Source             │     Sites     │     Est. FIB Obs      │        Open?        │   Currently in dataset?   │
+  ├───────────────────────────────┼───────────────┼───────────────────────┼─────────────────────┼───────────────────────────┤
+  │ Canada DataStream             │ 56K           │ Millions              │ Yes (WQX format)    │ Only ~tiny GEMStat slice  │
+  ├───────────────────────────────┼───────────────┼───────────────────────┼─────────────────────┼───────────────────────────┤
+  │ NZ LAWA                       │ ~1,700 rivers │ Tens of thousands     │ Yes (CC BY 4.0)     │ No - NZ absent entirely   │
+  ├───────────────────────────────┼───────────────┼───────────────────────┼─────────────────────┼───────────────────────────┤
+  │ EEA Bathing Water (pre-2006)  │ ~22K          │ Millions back to 1990 │ Yes (Discodata API) │ Eionet only has post-2000 │
+		raw values not systematically digitized until 2006; only total/fecal coliform reported before 2006.
+  ├───────────────────────────────┼───────────────┼───────────────────────┼─────────────────────┼───────────────────────────┤
+  ├───────────────────────────────┼───────────────┼───────────────────────┼─────────────────────┼───────────────────────────┤
+  │ India CPCB NWMP               │ ~4,400        │ Hundreds of thousands │ Partially           │ Only small GEMStat slice  │
+		minimal ecoli. monthly avg before 2010
+  ├───────────────────────────────┼───────────────┼───────────────────────┼─────────────────────┼───────────────────────────┤
+  │ China (ESSD research dataset) │ ~2,400        │ ~330K (FC only)       │ Yes                 │ No - China absent         │
+		monthly avgs
+  ├───────────────────────────────┼───────────────┼───────────────────────┼─────────────────────┼───────────────────────────┤
+  │ Australia (state EPAs)        │ ~500-1,000    │ Tens of thousands     │ Yes (state portals) │ No - Australia absent     │
+  └───────────────────────────────┴───────────────┴───────────────────────┴─────────────────────┴───────────────────────────┘
+
+  The biggest miss is Canada's DataStream — 56K sites, 66M total water quality observations in a fully open, WQX-standardized format. Even if only a fraction are FIB, it's likely millions of observations from a
+  country almost entirely absent from the current dataset.
+
+  New Zealand's LAWA is the cleanest win — CC BY 4.0 licensed, georeferenced E. coli data, completely non-overlapping, and a country currently missing entirely.
+
+  Australia is also conspicuously absent — no national portal, but NSW Beachwatch (~280 coastal sites) and Victoria EPA beach/Yarra data are openly downloadable.
