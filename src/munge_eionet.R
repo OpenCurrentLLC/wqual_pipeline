@@ -380,8 +380,9 @@ out <- d %>%
            orig_unit = 'MPN/100mL',
            org = 'EU',
            source = 'Eionet') %>%
+    mutate(USGSpcode = NA_character_) %>%
     select(date, time_local, var, val, site_id, lat, lon, state, loc_type,
-           BWCat, unit, orig_unit, org, method, censor_side = censorside, source) %>%
+           BWCat, unit, orig_unit, org, method, censor_side = censorside, source, USGSpcode) %>%
     distinct()
 
 # out0 <- read_feather(file.path(mungedir, 'eionet.feather'))
