@@ -129,6 +129,8 @@ out <- d %>%
            BWCat, unit, orig_unit, org, method, censor_side, source, USGSpcode) %>%
     distinct()
 
+out$state <- 'New Zealand'
+
 message("Final munged dataset: ", nrow(out), " rows, ",
         n_distinct(out$site_id), " sites, ",
         n_distinct(out$var), " variables.")

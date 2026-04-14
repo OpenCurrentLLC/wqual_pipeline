@@ -6,18 +6,20 @@ Actually Missing Sources (ranked by priority)
   │ Canada DataStream             │ 56K           │ Millions              │ Yes (WQX format)    │ Only ~tiny GEMStat slice  │
   ├───────────────────────────────┼───────────────┼───────────────────────┼─────────────────────┼───────────────────────────┤
   │ NZ LAWA                       │ ~1,700 rivers │ Tens of thousands     │ Yes (CC BY 4.0)     │ No - NZ absent entirely   │
+	got
   ├───────────────────────────────┼───────────────┼───────────────────────┼─────────────────────┼───────────────────────────┤
   │ EEA Bathing Water (pre-2006)  │ ~22K          │ Millions back to 1990 │ Yes (Discodata API) │ Eionet only has post-2000 │
 		raw values not systematically digitized until 2006; only total/fecal coliform reported before 2006.
   ├───────────────────────────────┼───────────────┼───────────────────────┼─────────────────────┼───────────────────────────┤
   ├───────────────────────────────┼───────────────┼───────────────────────┼─────────────────────┼───────────────────────────┤
   │ India CPCB NWMP               │ ~4,400        │ Hundreds of thousands │ Partially           │ Only small GEMStat slice  │
-		minimal ecoli. monthly avg before 2010
+		minimal ecoli. monthly avg before 2010, access wall
   ├───────────────────────────────┼───────────────┼───────────────────────┼─────────────────────┼───────────────────────────┤
   │ China (ESSD research dataset) │ ~2,400        │ ~330K (FC only)       │ Yes                 │ No - China absent         │
 		monthly avgs
   ├───────────────────────────────┼───────────────┼───────────────────────┼─────────────────────┼───────────────────────────┤
   │ Australia (state EPAs)        │ ~500-1,000    │ Tens of thousands     │ Yes (state portals) │ No - Australia absent     │
+	queensland has access wall
   └───────────────────────────────┴───────────────┴───────────────────────┴─────────────────────┴───────────────────────────┘
 
   The biggest miss is Canada's DataStream — 56K sites, 66M total water quality observations in a fully open, WQX-standardized format. Even if only a fraction are FIB, it's likely millions of observations from a
