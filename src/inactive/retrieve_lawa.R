@@ -3,6 +3,8 @@ library(readr)
 library(httr2)
 library(stringr)
 
+stop('using xlsx file from here instead: https://www.lawa.org.nz/download-data')
+
 source('src/helpers.R')
 
 paths <- read.csv('cfg/paths.csv')

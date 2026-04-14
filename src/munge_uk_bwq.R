@@ -170,6 +170,15 @@ if (is_long_format) {
         ) %>%
         filter(!is.na(date))
 
+    # Filter out sewage/effluent/trade samples — not environmental water quality
+    n_before <- nrow(d)
+    d <- d %>%
+        filter(
+            is.na(.data[[col_material]]) |
+            !str_detect(.data[[col_material]], regex("sewage|effluent|trade|sludge|crude", ignore_case = TRUE))
+        )
+    message("  Dropped ", n_before - nrow(d), " sewage/effluent/trade rows.")
+
     # Extract site info
     d <- d %>%
         mutate(
@@ -315,7 +324,7 @@ d_long <- d_long %>%
         str_detect(sp_id, regex("^ukn", ignore_case = TRUE)) ~ "Northern Ireland",
         # All EA regions (Anglian, Midlands, South West, etc.) are England
         !is.na(region_label) ~ "England",
-        TRUE ~ coalesce(area_label, "United Kingdom")
+        TRUE ~ "England"
     ))
 
 # ---- 7. Assemble final columns ----
@@ -327,18 +336,21 @@ out <- d_long %>%
         loc_type  = case_when(
             # Material type is the most reliable indicator
             str_detect(material_type, regex("river|running|stream", ignore_case = TRUE)) ~ "river/stream",
-            str_detect(material_type, regex("lake|standing|loch", ignore_case = TRUE)) ~ "lake",
+            str_detect(material_type, regex("pond|lake|reservoir|standing|loch", ignore_case = TRUE)) ~ "lake",
             str_detect(material_type, regex("sea|coast|marine|saline|tidal", ignore_case = TRUE)) ~ "ocean",
             str_detect(material_type, regex("estuar|transitional", ignore_case = TRUE)) ~ "estuary",
             str_detect(material_type, regex("canal", ignore_case = TRUE)) ~ "canal",
             str_detect(material_type, regex("ground", ignore_case = TRUE)) ~ "groundwater/well",
+            str_detect(material_type, regex("storm|drain|surface drain", ignore_case = TRUE)) ~ "ditch",
             # Fall back to sampling point type
-            str_detect(sp_type_label, regex("river|freshwater.*river|stream", ignore_case = TRUE)) ~ "river/stream",
-            str_detect(sp_type_label, regex("lake|freshwater.*lake|loch", ignore_case = TRUE)) ~ "lake",
-            str_detect(sp_type_label, regex("sea|coast|marine|bathing.*water", ignore_case = TRUE)) ~ "ocean",
+            str_detect(sp_type_label, regex("freshwater.*river|river", ignore_case = TRUE)) ~ "river/stream",
+            str_detect(sp_type_label, regex("freshwater.*lake|lake|pond|reservoir", ignore_case = TRUE)) ~ "lake",
+            str_detect(sp_type_label, regex("freshwater.*bathing", ignore_case = TRUE)) ~ "lake",
+            str_detect(sp_type_label, regex("saline.*bathing|designated bathing", ignore_case = TRUE)) ~ "ocean",
+            str_detect(sp_type_label, regex("saline|sea|coast|marine|shellfish", ignore_case = TRUE)) ~ "ocean",
             str_detect(sp_type_label, regex("estuar|transitional", ignore_case = TRUE)) ~ "estuary",
             str_detect(sp_type_label, regex("canal", ignore_case = TRUE)) ~ "canal",
-            str_detect(sp_type_label, regex("ground|borehole", ignore_case = TRUE)) ~ "groundwater/well",
+            str_detect(sp_type_label, regex("ground|borehole|spring", ignore_case = TRUE)) ~ "groundwater/well",
             str_detect(sp_type_label, regex("sewage|effluent|discharge", ignore_case = TRUE)) ~ "other",
             # Fall back to site label
             str_detect(sp_label, regex("lake|loch|llyn|reservoir", ignore_case = TRUE)) ~ "lake",
