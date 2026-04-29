@@ -1,8 +1,8 @@
 library(dplyr)
 library(readr)
-library(httr2)
-library(jsonlite)
+library(purrr)
 library(stringr)
+library(datastreamr)
 
 source('src/helpers.R')
 
@@ -12,9 +12,6 @@ dir.create(rawdir, recursive = TRUE, showWarnings = FALSE)
 
 # ---- Configuration ----
 
-# DataStream OData API
-BASE_URL <- "https://api.datastream.org/v1/odata/v4"
-
 # You must register for a free API key at https://datastream.org
 # Store it in cfg/datastream_api_key.txt (one line, just the key)
 key_file <- "cfg/datastream_api_key.txt"
@@ -23,8 +20,7 @@ if (!file.exists(key_file)) {
          "\n  Register at https://datastream.org and save your key to this file.")
 }
 API_KEY <- trimws(readLines(key_file, n = 1))
-
-PAGE_SIZE <- 10000L  # max allowed by DataStream
+setAPIKey(API_KEY)
 
 # Parameters to retrieve
 params <- c(
@@ -35,7 +31,34 @@ params <- c(
     "Enterococcus"
 )
 
-# ---- Helper: paginated fetch ----
+# Year range for temporal chunking
+YEAR_MIN <- 1970L
+YEAR_MAX <- as.integer(format(Sys.Date(), "%Y"))
+
+# ---- Region chunks to keep response sizes manageable ----
+
+REGION_IDS <- c(
+    "hub.atlantic",
+    "hub.lakewinnipeg",
+    "hub.mackenzie",
+    "hub.greatlakes",
+    "hub.pacific",
+    "admin.4.ca.ab",
+    "admin.4.ca.bc",
+    "admin.4.ca.mb",
+    "admin.4.ca.nb",
+    "admin.4.ca.nl",
+    "admin.4.ca.ns",
+    "admin.4.ca.nt",
+    "admin.4.ca.nu",
+    "admin.4.ca.on",
+    "admin.4.ca.pe",
+    "admin.4.ca.qc",
+    "admin.4.ca.sk",
+    "admin.4.ca.yt"
+)
+
+# ---- Helper: fetch via datastreamr, chunked by region + year ----
 
 fetch_observations <- function(characteristic, outfile) {
     if (file.exists(outfile)) {
@@ -43,54 +66,67 @@ fetch_observations <- function(characteristic, outfile) {
         return(invisible(NULL))
     }
 
+    label <- tolower(gsub("\\s+", "_", characteristic))
+    chunk_dir <- file.path(rawdir, "chunks", label)
+    dir.create(chunk_dir, recursive = TRUE, showWarnings = FALSE)
+
     message("Fetching: ", characteristic, " ...")
 
-    all_rows <- list()
-    skip <- 0
-    repeat {
-        url <- paste0(
-            BASE_URL, "/Observations",
-            "?$filter=CharacteristicName eq '", URLencode(characteristic, reserved = TRUE), "'",
-            "&$top=", PAGE_SIZE,
-            "&$skip=", skip
-        )
+    chunk_files <- c()
 
-        resp <- tryCatch({
-            request(url) |>
-                req_headers(`x-api-key` = API_KEY) |>
-                req_user_agent("ecoli-harmonization (R/httr2)") |>
-                req_timeout(300) |>
-                req_perform()
-        }, error = function(e) {
-            message("  Request error at skip=", skip, ": ", conditionMessage(e))
-            return(NULL)
-        })
+    for (region in REGION_IDS) {
+        for (year in YEAR_MIN:YEAR_MAX) {
+            chunk_file <- file.path(
+                chunk_dir,
+                paste0(label, "_", gsub("\\.", "_", region), "_", year, ".csv")
+            )
 
-        if (is.null(resp)) break
+            if (file.exists(chunk_file)) {
+                chunk_files <- c(chunk_files, chunk_file)
+                next
+            }
 
-        body <- resp_body_string(resp)
-        parsed <- fromJSON(body, flatten = TRUE)
-        rows <- parsed$value
+            filter_expr <- paste0(
+                "CharacteristicName eq '", characteristic, "'",
+                " and RegionId eq '", region, "'",
+                " and ActivityStartYear eq '", year, "'"
+            )
 
-        if (is.null(rows) || length(rows) == 0 || nrow(rows) == 0) {
-            message("  No more rows at skip=", skip, ".")
-            break
+            result <- tryCatch({
+                observations(list(
+                    `$filter` = filter_expr,
+                    `$top`    = 10000
+                ))
+            }, error = function(e) {
+                message("  Error for ", region, "/", year, ": ",
+                        conditionMessage(e))
+                return(NULL)
+            })
+
+            if (!is.null(result) && nrow(result) > 0) {
+                message("  ", region, " / ", year, ": ", nrow(result), " rows.")
+                write_csv(as_tibble(result), chunk_file)
+                chunk_files <- c(chunk_files, chunk_file)
+            } else {
+                # Write empty sentinel so we don't re-query next run
+                writeLines(character(0), chunk_file)
+            }
+
+            Sys.sleep(0.25)
         }
-
-        message("  skip=", skip, ": ", nrow(rows), " rows.")
-        all_rows[[length(all_rows) + 1]] <- as_tibble(rows)
-        skip <- skip + PAGE_SIZE
-
-        Sys.sleep(0.5)  # be polite
     }
 
-    if (length(all_rows) == 0) {
+    # Filter to non-empty chunk files only
+    chunk_files <- chunk_files[file.size(chunk_files) > 0]
+
+    if (length(chunk_files) == 0) {
         message("  No data for ", characteristic, ".")
         return(invisible(NULL))
     }
 
-    combined <- bind_rows(all_rows)
-    message("  Total: ", nrow(combined), " rows for ", characteristic, ".")
+    combined <- map_dfr(chunk_files, ~read_csv(.x, show_col_types = FALSE, col_types = cols(.default = "c"))) |> distinct()
+    message("  Total: ", nrow(combined), " rows for ", characteristic,
+            " (after dedup).")
     write_csv(combined, outfile)
     message("  Saved to ", outfile)
 }
@@ -108,42 +144,48 @@ for (param in params) {
 loc_file <- file.path(rawdir, "datastream_locations.csv")
 if (!file.exists(loc_file)) {
     message("Fetching monitoring locations ...")
-    all_locs <- list()
-    skip <- 0
-    repeat {
-        url <- paste0(
-            BASE_URL, "/Locations",
-            "?$top=", PAGE_SIZE,
-            "&$skip=", skip
+
+    loc_chunk_dir <- file.path(rawdir, "chunks", "locations")
+    dir.create(loc_chunk_dir, recursive = TRUE, showWarnings = FALSE)
+
+    loc_chunk_files <- c()
+    for (region in REGION_IDS) {
+        loc_chunk_file <- file.path(
+            loc_chunk_dir,
+            paste0("locations_", gsub("\\.", "_", region), ".csv")
         )
 
-        resp <- tryCatch({
-            request(url) |>
-                req_headers(`x-api-key` = API_KEY) |>
-                req_user_agent("ecoli-harmonization (R/httr2)") |>
-                req_timeout(300) |>
-                req_perform()
+        if (file.exists(loc_chunk_file)) {
+            loc_chunk_files <- c(loc_chunk_files, loc_chunk_file)
+            next
+        }
+
+        chunk <- tryCatch({
+            locations(list(
+                `$filter` = paste0("RegionId eq '", region, "'"),
+                `$top`    = 10000
+            ))
         }, error = function(e) {
-            message("  Location request error at skip=", skip, ": ", conditionMessage(e))
+            message("  Location error for ", region, ": ", conditionMessage(e))
             return(NULL)
         })
-
-        if (is.null(resp)) break
-
-        body <- resp_body_string(resp)
-        parsed <- fromJSON(body, flatten = TRUE)
-        rows <- parsed$value
-
-        if (is.null(rows) || length(rows) == 0 || nrow(rows) == 0) break
-
-        message("  Locations skip=", skip, ": ", nrow(rows), " rows.")
-        all_locs[[length(all_locs) + 1]] <- as_tibble(rows)
-        skip <- skip + PAGE_SIZE
-        Sys.sleep(0.5)
+        if (!is.null(chunk) && nrow(chunk) > 0) {
+            message("  Locations ", region, ": ", nrow(chunk), " rows.")
+            write_csv(as_tibble(chunk), loc_chunk_file)
+            loc_chunk_files <- c(loc_chunk_files, loc_chunk_file)
+        } else {
+            writeLines(character(0), loc_chunk_file)
+        }
+        Sys.sleep(0.25)
+    }
+    loc_chunk_files <- loc_chunk_files[file.size(loc_chunk_files) > 0]
+    locs <- if (length(loc_chunk_files) > 0) {
+        map_dfr(loc_chunk_files, ~read_csv(.x, show_col_types = FALSE, col_types = cols(.default = "c"))) |> distinct()
+    } else {
+        NULL
     }
 
-    if (length(all_locs) > 0) {
-        locs <- bind_rows(all_locs)
+    if (!is.null(locs) && nrow(locs) > 0) {
         message("  Total: ", nrow(locs), " locations.")
         write_csv(locs, loc_file)
         message("  Saved to ", loc_file)
