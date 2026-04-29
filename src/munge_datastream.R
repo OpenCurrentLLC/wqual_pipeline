@@ -23,94 +23,103 @@ d_raw <- purrr::map_dfr(obs_files, read_csv, show_col_types = FALSE,
 message("Read ", nrow(d_raw), " raw observation rows from ", length(obs_files), " files.")
 
 # ---- 2. Identify columns ----
-# DataStream OData uses WQX-style column names. Common names:
-#   CharacteristicName, ResultValue, ResultUnit,
-#   ActivityStartDate, ActivityStartTime,
-#   MonitoringLocationID, MonitoringLocationName,
-#   MonitoringLocationLatitude, MonitoringLocationLongitude,
-#   MonitoringLocationType,
-#   ResultDetectionCondition, MethodSpeciation,
-#   ResultAnalyticalMethodName, ResultStatusID,
-#   DatasetName
+# DataStream OData observations endpoint returns:
+#   Id, DOI, LocationId, ActivityType, ActivityMediaName,
+#   ActivityStartDate, ActivityStartTime, ActivityStartTimeZone,
+#   ActivityEndDate, ActivityEndTime, ActivityEndTimeZone,
+#   ActivityDepthHeightMeasure, ActivityDepthHeightUnit,
+#   SampleCollectionEquipmentName, CharacteristicName,
+#   MethodSpeciation, ResultSampleFraction,
+#   ResultValue, ResultUnit, ResultValueType,
+#   ResultDetectionCondition,
+#   ResultDetectionQuantitationLimitUnit,
+#   ResultDetectionQuantitationLimitMeasure,
+#   ResultDetectionQuantitationLimitType,
+#   ResultStatusID, ResultComment,
+#   ResultAnalyticalMethodID, ResultAnalyticalMethodContext,
+#   ResultAnalyticalMethodName,
+#   AnalysisStartDate, AnalysisStartTime, AnalysisStartTimeZone,
+#   LaboratoryName, LaboratorySampleID
 
-find_col <- function(df, candidates) {
-    hit <- intersect(names(df), candidates)
-    if (length(hit) == 0) return(NA_character_)
-    hit[1]
-}
-
-col_char   <- find_col(d_raw, c("CharacteristicName"))
-col_val    <- find_col(d_raw, c("ResultValue"))
-col_unit   <- find_col(d_raw, c("ResultUnit"))
-col_date   <- find_col(d_raw, c("ActivityStartDate"))
-col_time   <- find_col(d_raw, c("ActivityStartTime"))
-col_loc_id <- find_col(d_raw, c("MonitoringLocationID"))
-col_lat    <- find_col(d_raw, c("MonitoringLocationLatitude"))
-col_lon    <- find_col(d_raw, c("MonitoringLocationLongitude"))
-col_loc_type <- find_col(d_raw, c("MonitoringLocationType"))
-col_detect <- find_col(d_raw, c("ResultDetectionCondition"))
-col_method <- find_col(d_raw, c("ResultAnalyticalMethodName",
-                                 "ResultAnalyticalMethod.MethodName"))
-col_dataset <- find_col(d_raw, c("DatasetName"))
+col_char     <- "CharacteristicName"
+col_val      <- "ResultValue"
+col_unit     <- "ResultUnit"
+col_date     <- "ActivityStartDate"
+col_time     <- "ActivityStartTime"
+col_tz       <- "ActivityStartTimeZone"
+col_loc_id   <- "LocationId"
+col_detect   <- "ResultDetectionCondition"
+col_dl_val   <- "ResultDetectionQuantitationLimitMeasure"
+col_dl_unit  <- "ResultDetectionQuantitationLimitUnit"
+col_dl_type  <- "ResultDetectionQuantitationLimitType"
+col_method   <- "ResultAnalyticalMethodName"
+col_status   <- "ResultStatusID"
+col_comment  <- "ResultComment"
+col_doi      <- "DOI"
+col_media    <- "ActivityMediaName"
+col_fraction <- "ResultSampleFraction"
 
 essential <- c(col_char, col_val, col_date)
-if (any(is.na(essential))) {
-    stop("Could not identify essential columns.\n",
-         "  Available: ", paste(names(d_raw), collapse = ", "))
+missing <- essential[!essential %in% names(d_raw)]
+if (length(missing) > 0) {
+    stop("Could not find essential columns: ", paste(missing, collapse = ", "),
+         "\n  Available: ", paste(names(d_raw), collapse = ", "))
 }
 
-# ---- 3. If lat/lon not in observations, join from locations file ----
+# ---- 3. Join coordinates from locations file ----
+# Observations endpoint does not include lat/lon; these come from locations.
 
-has_coords <- !is.na(col_lat) && !is.na(col_lon)
+loc_file <- file.path(rawdir, "datastream_locations.csv")
+if (!file.exists(loc_file)) stop("No locations file found at: ", loc_file)
 
-if (!has_coords) {
-    loc_file <- file.path(rawdir, "datastream_locations.csv")
-    if (!file.exists(loc_file)) stop("No coords in observations and no locations file found.")
+locs <- read_csv(loc_file, show_col_types = FALSE,
+                 col_types = cols(.default = col_character()))
 
-    locs <- read_csv(loc_file, show_col_types = FALSE,
-                     col_types = cols(.default = col_character()))
+# Locations endpoint columns: Id, Name, Latitude, Longitude, HorizontalCoordinateReferenceSystem, ...
+locs_clean <- locs %>%
+    transmute(
+        loc_join_id = as.character(Id),
+        lat = as.numeric(Latitude),
+        lon = as.numeric(Longitude),
+        loc_name = Name,
+        loc_type_raw = if ("MonitoringLocationType" %in% names(locs))
+            as.character(MonitoringLocationType) else NA_character_
+    ) %>%
+    filter(!is.na(lat), !is.na(lon)) %>%
+    distinct(loc_join_id, .keep_all = TRUE)
 
-    loc_lat <- find_col(locs, c("Latitude", "MonitoringLocationLatitude"))
-    loc_lon <- find_col(locs, c("Longitude", "MonitoringLocationLongitude"))
-    loc_id  <- find_col(locs, c("Id", "MonitoringLocationID"))
-
-    if (is.na(loc_lat) || is.na(loc_lon) || is.na(loc_id)) {
-        stop("Cannot find lat/lon/id in locations file.\n",
-             "  Available: ", paste(names(locs), collapse = ", "))
-    }
-
-    locs_clean <- locs %>%
-        transmute(
-            loc_join_id = as.character(!!sym(loc_id)),
-            lat = as.numeric(!!sym(loc_lat)),
-            lon = as.numeric(!!sym(loc_lon))
-        ) %>%
-        filter(!is.na(lat), !is.na(lon)) %>%
-        distinct(loc_join_id, .keep_all = TRUE)
-
-    d_raw$loc_join_id <- as.character(d_raw[[col_loc_id]])
-    d_raw <- left_join(d_raw, locs_clean, by = "loc_join_id")
-    col_lat <- "lat"
-    col_lon <- "lon"
-    message("  Joined coordinates from locations file.")
-}
+d_raw$loc_join_id <- as.character(d_raw[[col_loc_id]])
+d_raw <- left_join(d_raw, locs_clean, by = "loc_join_id")
+col_lat <- "lat"
+col_lon <- "lon"
+message("  Joined coordinates from locations file (",
+        sum(!is.na(d_raw$lat)), "/", nrow(d_raw), " rows matched).")
 
 # ---- 4. Build tidy data frame ----
 
 d <- d_raw %>%
     transmute(
-        var_raw    = !!sym(col_char),
-        val_raw    = !!sym(col_val),
-        unit_raw   = if (!is.na(col_unit)) as.character(!!sym(col_unit)) else NA_character_,
-        date_raw   = !!sym(col_date),
-        time_raw   = if (!is.na(col_time)) as.character(!!sym(col_time)) else NA_character_,
-        loc_id     = if (!is.na(col_loc_id)) as.character(!!sym(col_loc_id)) else NA_character_,
-        lat        = as.numeric(!!sym(col_lat)),
-        lon        = as.numeric(!!sym(col_lon)),
-        loc_type_raw = if (!is.na(col_loc_type)) as.character(!!sym(col_loc_type)) else NA_character_,
-        detect_cond  = if (!is.na(col_detect)) as.character(!!sym(col_detect)) else NA_character_,
-        method_raw   = if (!is.na(col_method)) as.character(!!sym(col_method)) else NA_character_,
-        dataset_raw  = if (!is.na(col_dataset)) as.character(!!sym(col_dataset)) else NA_character_
+        var_raw      = CharacteristicName,
+        val_raw      = ResultValue,
+        unit_raw     = ResultUnit,
+        date_raw     = ActivityStartDate,
+        time_raw     = ActivityStartTime,
+        tz_raw       = ActivityStartTimeZone,
+        loc_id       = loc_join_id,
+        lat          = as.numeric(lat),
+        lon          = as.numeric(lon),
+        loc_name     = loc_name,
+        loc_type_raw = loc_type_raw,
+        detect_cond  = ResultDetectionCondition,
+        dl_val       = ResultDetectionQuantitationLimitMeasure,
+        dl_unit      = ResultDetectionQuantitationLimitUnit,
+        dl_type      = ResultDetectionQuantitationLimitType,
+        method_raw   = ResultAnalyticalMethodName,
+        status_raw   = ResultStatusID,
+        comment_raw  = ResultComment,
+        doi          = DOI,
+        media_raw    = ActivityMediaName,
+        fraction_raw = ResultSampleFraction
     )
 
 # ---- 5. Map variable names ----
@@ -128,17 +137,56 @@ d <- d %>%
 
 # ---- 6. Parse values and censoring ----
 
+# Classify detection limit types
+dl_is_lower <- function(x) {
+    !is.na(x) & str_detect(x, regex(
+        "lower reporting|method detection|reporting limit|sample detection",
+        ignore_case = TRUE
+    ))
+}
+dl_is_upper <- function(x) {
+    !is.na(x) & str_detect(x, regex(
+        "upper reporting",
+        ignore_case = TRUE
+    ))
+}
+
 d <- d %>%
     mutate(
-        censor_side = case_when(
+        val    = as.numeric(str_replace_all(val_raw, "[<>,]", "")),
+        dl_val = as.numeric(dl_val),
+
+        # Step 1: explicit censoring from ResultDetectionCondition or </>
+        censor_explicit = case_when(
             str_detect(detect_cond, regex("not detect|below|present.*below", ignore_case = TRUE)) ~ "left",
             str_detect(detect_cond, regex("above|exceed|greater", ignore_case = TRUE)) ~ "right",
             str_detect(val_raw, "^\\s*<") ~ "left",
             str_detect(val_raw, "^\\s*>") ~ "right",
             TRUE ~ NA_character_
         ),
-        val = as.numeric(str_replace_all(val_raw, "[<>,]", ""))
-    )
+
+        # Step 2: infer censoring from detection limit type + value comparison
+        censor_from_dl = case_when(
+            # If val is missing but we have a lower DL, it's left-censored
+            is.na(val) & !is.na(dl_val) & dl_is_lower(dl_type) ~ "left",
+            # val at or below a lower-type limit → left-censored
+            !is.na(val) & !is.na(dl_val) & dl_is_lower(dl_type) & val <= dl_val ~ "left",
+            # val at or above an upper-type limit → right-censored
+            !is.na(val) & !is.na(dl_val) & dl_is_upper(dl_type) & val >= dl_val ~ "right",
+            TRUE ~ NA_character_
+        ),
+
+        # Combine: explicit takes priority, then inferred from DL
+        censor_side = coalesce(censor_explicit, censor_from_dl),
+
+        # For censored rows with missing val, fill with the detection limit
+        val = case_when(
+            censor_side == "left"  & is.na(val) & !is.na(dl_val) ~ dl_val,
+            censor_side == "right" & is.na(val) & !is.na(dl_val) ~ dl_val,
+            TRUE ~ val
+        )
+    ) %>%
+    select(-censor_explicit, -censor_from_dl)
 
 # ---- 7. Parse dates ----
 
@@ -151,7 +199,8 @@ d <- d %>%
             !is.na(time_raw) & nchar(trimws(time_raw)) > 0,
             trimws(time_raw),
             NA_character_
-        )
+        ),
+        tz = trimws(tz_raw)
     ) %>%
     filter(!is.na(date))
 
@@ -159,8 +208,8 @@ d <- d %>%
 
 d <- d %>%
     mutate(loc_type = case_when(
-        str_detect(loc_type_raw, regex("river|stream|creek", ignore_case = TRUE)) ~ "river/stream",
-        str_detect(loc_type_raw, regex("lake", ignore_case = TRUE)) ~ "lake",
+        str_detect(loc_type_raw, regex("river|stream|creek|canal", ignore_case = TRUE)) ~ "river/stream",
+        str_detect(loc_type_raw, regex("lake|pond|reserv", ignore_case = TRUE)) ~ "lake",
         str_detect(loc_type_raw, regex("ocean|coast|marine", ignore_case = TRUE)) ~ "ocean",
         str_detect(loc_type_raw, regex("estuar|tidal", ignore_case = TRUE)) ~ "estuary",
         str_detect(loc_type_raw, regex("wetland", ignore_case = TRUE)) ~ "wetland",
@@ -175,7 +224,7 @@ d <- d %>%
 # or NA for now.
 
 d <- d %>%
-    mutate(state = dataset_raw)
+    mutate(state = NA_character_)
 
 # ---- 10. Assemble final columns ----
 
@@ -192,13 +241,16 @@ out <- d %>%
         USGSpcode = NA_character_
     ) %>%
     filter(!is.na(val), val >= 0, !is.na(lat), !is.na(lon)) %>%
-    select(date, time_local, var, val, site_id, lat, lon, state, loc_type,
-           BWCat, unit, orig_unit, org, method, censor_side, source, USGSpcode) %>%
+    select(date, time_local, tz, var, val, dl_val, site_id, loc_name,
+           lat, lon, state, loc_type,
+           BWCat, unit, orig_unit, org, method, censor_side, source,
+           doi, USGSpcode) %>%
     distinct()
 
 message("Final munged dataset: ", nrow(out), " rows, ",
         n_distinct(out$site_id), " sites, ",
         n_distinct(out$var), " variables.")
 
+out <- select(out, -any_of(c('tz', 'dl_val', 'loc_name', 'doi')))
 write_feather(out, file.path(mungedir, 'datastream.feather'))
 message("Done. Output written to ", file.path(mungedir, 'datastream.feather'))
