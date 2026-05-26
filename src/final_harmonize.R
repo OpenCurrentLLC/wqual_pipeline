@@ -81,6 +81,9 @@ dd <- dd %>%
 
 message("After cross-source dedup: ", nrow(dd), " rows.")
 
+dd$state[dd$source == 'WQP' & is.na(dd$state)] <- 'USA'
+dd$state[dd$source == 'DataStream' & is.na(dd$state)] <- 'Canada'
+
 ##visual check
 # locs <- dd %>%
 #     distinct(lat, lon) %>%
