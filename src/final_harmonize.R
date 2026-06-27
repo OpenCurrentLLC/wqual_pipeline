@@ -86,6 +86,7 @@ dd$state[dd$source == 'DataStream' & is.na(dd$state)] <- 'Canada'
 
 ##visual check
 # locs <- dd %>%
+#     # filter(state == 'India') %>%
 #     distinct(lat, lon) %>%
 #     sf::st_as_sf(coords = c('lon', 'lat'), crs = 4326)
 # mapview::mapview(locs)
@@ -100,3 +101,8 @@ write_feather(d_annual, file.path(harmonizedir, 'harmonized_annual.feather'))
 #
 # anti_join(d2, zz, by = c('site_id', 'date'))
 # anti_join(zz, d2, by = c('site_id', 'date'))
+
+# dd = read_feather(file.path(harmonizedir, 'harmonized.feather'))
+# dd %>%
+#     filter(var == 'Escherichia coli') %>%
+#     distinct(site_id)
