@@ -21,16 +21,16 @@ dir.create(rawdir, recursive = TRUE, showWarnings = FALSE)
 #   5479 = Streptocoques fécaux (Fecal streptococci)
 # NOTE: 1149 and 1150 are METHOD codes (ISO 9308-1 / ISO 9308-2), not parameters.
 param_codes <- c("1449", "2251",
-                 "1447", "1448")
-                 # "6455",
-                 # "5479"
+                 "1447", "1448",
+                 "6455",
+                 "5479")
 param_labels <- c(
     "1449" = "ecoli",
     "2251" = "ecoli_alt",
     "1447" = "total_coliforms",
-    "1448" = "fecal_coliforms"
-    # "6455" = "enterococci",
-    # "5479" = "fecal_streptococci"
+    "1448" = "fecal_coliforms",
+    "6455" = "enterococci",
+    "5479" = "fecal_streptococci"
 )
 
 # Hub'Eau API hard-caps at 20 000 rows per request.

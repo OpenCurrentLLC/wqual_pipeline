@@ -23,6 +23,11 @@ API_KEY <- trimws(readLines(key_file, n = 1))
 setAPIKey(API_KEY)
 
 # Parameters to retrieve
+# NOTE: DataStream uses a controlled CharacteristicName vocabulary. Probing the
+# API (2026-06) confirmed enterococci appear ONLY as "Enterococcus" (~17,900
+# records); "Enterococci", "Enterococcus spp.", plural coliform spellings, "E.
+# coli", etc. all return 0 rows. So these five names cover everything DataStream
+# has — no enterococci/coliform variants are missed.
 params <- c(
     "Escherichia coli",
     "Escherichia Coli",

@@ -5,3 +5,4 @@ data/
 scratch/*.csv
 .aider*
 cfg/datastream_api_key.txt
+scratch/entero_logs/

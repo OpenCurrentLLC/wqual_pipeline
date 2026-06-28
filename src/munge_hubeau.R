@@ -55,9 +55,9 @@ param_map <- tribble(
     1449L,           "Escherichia coli",
     2251L,           "Escherichia coli",
     1447L,           "Total coliforms",
-    1448L,           "Fecal coliforms"
-    # 6455L,           "Intestinal enterococci",
-    # 5479L,           "Fecal streptococci"
+    1448L,           "Fecal coliforms",
+    6455L,           "Intestinal enterococci",
+    5479L,           "Fecal Streptococcus Group Bacteria"
 )
 
 # ---- 4. Diagnostic: check parameter codes actually present ----
@@ -69,13 +69,13 @@ message("    ", paste(head(param_vals, 50), collapse = ", "),
 
 # Filter to ONLY our target microbial parameter codes BEFORE building the tidy frame.
 # The API may have returned other parameters from the same sampling operations.
-target_codes <- c("1449", "2251", "1447", "1448")
+target_codes <- c("1449", "2251", "1447", "1448", "6455", "5479")
 d_raw <- d_raw %>%
     filter(as.character(code_parametre) %in% target_codes)
 message("  ", nrow(d_raw), " rows after filtering to microbial parameter codes.")
 
 if (nrow(d_raw) == 0) {
-    stop("No rows match microbial parameter codes (1449, 2251, 1447, 1448).\n",
+    stop("No rows match microbial parameter codes (1449, 2251, 1447, 1448, 6455, 5479).\n",
          "  The API may not be filtering by code_parametre. Check raw data.")
 }
 
